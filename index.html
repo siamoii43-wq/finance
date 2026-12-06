@@ -60,7 +60,7 @@ th{color:#5b6675;font-size:11px}
 <section id="v-setup" class="hide">
  <h2>Configuration (une seule fois)</h2>
  <div class="box">
-  <label>ID d'application (client) Azure</label>
+  <label for="cid">ID d'application (client) Azure</label>
   <input id="cid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocapitalize="off" autocorrect="off">
   <div class="sp"></div>
   <button class="btn" onclick="sauverClient()">Enregistrer et me connecter</button>
@@ -68,7 +68,7 @@ th{color:#5b6675;font-size:11px}
  <div id="choixFichier" class="hide">
   <h2>Choisis ton fichier Excel</h2>
   <div class="box"><button class="btn sec" onclick="parcourir()">Parcourir mon OneDrive</button><div id="resFichiers"></div>
-  <div class="sp"></div><label>Ou colle l'ID du fichier</label><input id="fid" placeholder="ex. A1B2C3D4E5F6!12345" autocapitalize="off" autocorrect="off"><div class="sp"></div>
+  <div class="sp"></div><label for="fid">Ou colle l'ID du fichier</label><input id="fid" placeholder="ex. A1B2C3D4E5F6!12345" autocapitalize="off" autocorrect="off"><div class="sp"></div>
   <button class="btn" onclick="choisirId()">Utiliser cet ID</button></div>
  </div>
 </section>
@@ -85,20 +85,20 @@ th{color:#5b6675;font-size:11px}
 <section id="v-ajouter" class="hide">
  <h2>Ajouter une dépense</h2>
  <div class="box" style="padding:12px">
-  <label>Montant ($)</label><input id="d-montant" class="big" type="number" inputmode="decimal" step="0.01" placeholder="0,00">
-  <label>Description</label><input id="d-desc" placeholder="Épicerie IGA">
-  <label>Catégorie</label><select id="d-cat"></select>
-  <label>Compte ou carte utilisé</label><select id="d-compte"></select>
-  <label>Date</label><input id="d-date" type="date">
+  <label for="d-montant">Montant ($)</label><input id="d-montant" class="big" type="number" inputmode="decimal" step="0.01" placeholder="0,00">
+  <label for="d-desc">Description</label><input id="d-desc" placeholder="Épicerie IGA">
+  <label for="d-cat">Catégorie</label><select id="d-cat"></select>
+  <label for="d-compte">Compte ou carte utilisé</label><select id="d-compte"></select>
+  <label for="d-date">Date</label><input id="d-date" type="date">
   <div class="sp"></div><div class="sp"></div>
   <button class="btn" id="d-btn" onclick="ajouterDepense()">Ajouter la dépense</button>
  </div>
  <h2>Virement ou paiement de carte</h2>
  <div class="box" style="padding:12px">
-  <label>De (compte)</label><select id="v-de"></select>
-  <label>Vers (compte ou carte)</label><select id="v-vers"></select>
-  <label>Montant ($)</label><input id="v-montant" type="number" inputmode="decimal" step="0.01" placeholder="0,00">
-  <label>Date</label><input id="v-date" type="date">
+  <label for="v-de">De (compte)</label><select id="v-de"></select>
+  <label for="v-vers">Vers (compte ou carte)</label><select id="v-vers"></select>
+  <label for="v-montant">Montant ($)</label><input id="v-montant" type="number" inputmode="decimal" step="0.01" placeholder="0,00">
+  <label for="v-date">Date</label><input id="v-date" type="date">
   <div class="sp"></div><div class="sp"></div>
   <button class="btn" id="v-btn" onclick="ajouterVirement()">Enregistrer le virement</button>
  </div>
@@ -225,6 +225,23 @@ async function parcourir(id){
 }
 function clic(i){var x=LISTE[i];if(x.folder)parcourir(x.id);else choisir(x.id,x.name);}
 function choisirId(){var v=$("fid").value.trim();if(!v){say("Colle l'ID du fichier.","e");return;}choisir(v,"Fichier (ID)");}
+
+function choisir(id,nom){
+  if(!id){say("Aucun fichier sélectionné.","e");return;}
+  FILE=id;
+  sessionId=null;
+  DATA=null;
+  HIST=[];
+  histMax=60;
+  LS.setItem("fileId",id);
+  LS.setItem("fileName",nom||id);
+  $("r-file").textContent=nom||id;
+  $("tabs").classList.remove("hide");
+  $("choixFichier").classList.add("hide");
+  show("accueil");
+  rafraichir();
+}
+
 
 /* ---------- affichage ---------- */
 var DATA=null;
