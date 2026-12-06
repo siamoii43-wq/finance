@@ -77,7 +77,7 @@ input.big{font-size:30px;font-weight:800;text-align:center}
 .chips button{flex:none;border:0;background:#e4e9f2;color:var(--navy);padding:9px 14px;border-radius:20px;font-weight:600;font-size:13px}
 .chips button.on{background:var(--navy);color:#fff}
 .tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:30}
-.tabs button{flex:1;border:0;background:none;padding:9px 2px 7px;font-size:10.5px;color:#8792a3;display:flex;flex-direction:column;align-items:center;gap:2px}
+.tabs button{flex:1;min-width:0;cursor:pointer;border:0;background:none;padding:9px 2px 7px;font-size:10.5px;color:#8792a3;display:flex;flex-direction:column;align-items:center;gap:2px}
 .tabs button span{font-size:21px}.tabs button.on{color:var(--navy);font-weight:700}
 .hide{display:none!important}
 #info .msg{margin:10px 0}
@@ -145,7 +145,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.0";
+var VERSION="2.0.1";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",loading=false;
@@ -311,8 +311,10 @@ document.querySelectorAll(".tabs button").forEach(function(b){b.classList.toggle
 window.scrollTo(0,0);render();
 }
 function render(){
+// Les réglages doivent rester accessibles même si Excel ne répond pas.
+if(TAB==="plus"){rPlus();return;}
 if(!D)return;
-if(TAB==="accueil")rAccueil();else if(TAB==="comptes")rComptes();else if(TAB==="ajouter")rAjouter();else if(TAB==="histo")rHisto();else if(TAB==="plus")rPlus();
+if(TAB==="accueil")rAccueil();else if(TAB==="comptes")rComptes();else if(TAB==="ajouter")rAjouter();else if(TAB==="histo")rHisto();
 }
 function openModal(html){$("sheet").innerHTML=html;$("modal").classList.remove("hide");document.body.style.overflow="hidden";}
 function closeModal(){$("modal").classList.add("hide");document.body.style.overflow="";}
@@ -600,24 +602,41 @@ var v=s.kind==="Dépense"?{"Date":"","Description":"","Catégorie":"","Montant":
 try{var info=await tinfo(s.t);await patchRow(info,s.row,v);log("Suppression "+s.t+" ligne "+s.row);closeModal();toast("Supprimé.");await loadAll(true);SAISIES=null;rHisto();}catch(e){toast(e.message);}
 }
 function tbl(t,cols,hd){
-if(!t)return '<div class="sub">Non disponible.</div>';
-var rows=t.filter(function(r){return String(r[0]).trim()!=="";});if(!rows.length)return '<div class="sub">Rien à afficher.</div>';
+if(!Array.isArray(t))return '<div class="sub">Non disponible.</div>';
+var rows=t.filter(function(r){return Array.isArray(r)&&r[0]!=null&&String(r[0]).trim()!=="";});if(!rows.length)return '<div class="sub">Rien à afficher.</div>';
 var head=rows[0];
 return '<div style="overflow-x:auto"><table><tr>'+cols.map(function(c,i){return '<th>'+esc(hd?hd[i]:head[c])+'</th>';}).join("")+'</tr>'+rows.slice(1).map(function(r){return '<tr>'+cols.map(function(c){var n=num(r[c]);return '<td'+(n!=null&&n<0?' class="r"':"")+'>'+esc(r[c])+'</td>';}).join("")+'</tr>';}).join("")+'</table></div>';
 }
 function num(t){var s=String(t).replace(/[\s\u00a0\u202f$]/g,"").replace(",",".").replace("−","-");var n=parseFloat(s);return isNaN(n)?null:n;}
-function kvT(t){if(!t)return '<div class="sub">Non disponible.</div>';return t.filter(function(r,i){return i>0&&String(r[0]).trim()!=="";}).map(function(r){return '<div class="kv"><span>'+esc(r[0])+'</span><b>'+esc(r[1])+'</b></div>';}).join("");}
+function kvT(t){if(!Array.isArray(t))return '<div class="sub">Non disponible.</div>';return t.filter(function(r,i){return i>0&&Array.isArray(r)&&r[0]!=null&&String(r[0]).trim()!=="";}).map(function(r){return '<div class="kv"><span>'+esc(r[0])+'</span><b>'+esc(r[1])+'</b></div>';}).join("");}
+function plusSection(title,build){
+var content;
+try{content=build();}catch(e){console.error("Plus — "+title,e);content='<div class="msg w">Cette section est indisponible. Réessaie après actualisation.</div>';}
+return '<details><summary>'+esc(title)+'</summary><div class="in">'+content+'</div></details>';
+}
+function plusSettings(){
+return '<details open><summary>⚙️ Réglages</summary><div class="in"><div class="kv"><span>Compte Microsoft</span><b>'+esc(account&&account.username||"—")+'</b></div><div class="kv"><span>Fichier</span><b>'+esc(LS.getItem("fileName")||"—")+'</b></div><div class="kv"><span>Version de l\'appli</span><b>'+VERSION+'</b></div><div class="sp"></div><button class="btn sec" data-act="changeFile">Changer de fichier</button><div class="sp"></div><button class="btn sec" data-act="refreshHard">Vider la mémoire et recharger</button><div class="sp"></div><button class="btn sec" data-act="logout">Se déconnecter</button><div class="sp"></div><button class="btn bad" data-act="reset">Tout réinitialiser</button></div></details>';
+}
 function rPlus(){
-var p=D.t.pro,h='<h2 style="margin-top:6px">Plus</h2>';
-h+='<details><summary>💼 Situation professionnelle</summary><div class="in">';
-if(p&&p.length>=3){[0,3,7,11].forEach(function(c){if(p[0][c])h+='<div class="kv"><span><b>'+esc(p[0][c])+'</b><br><span class="sub">'+esc(p[2][c])+'</span></span><b>'+esc(p[1][c])+'</b></div>';});}
-else h+='<div class="sub">Non disponible.</div>';
-h+='<div class="sp"></div><div class="sub">Mois par mois (revenus nets des sources, dépenses pro)</div>'+tbl(D.t.ann2,[0,3,5,6,7],["Mois","ESI net","SQ net","Dép. pro","Net"])+'</div></details>';
-h+='<details><summary>🏛️ Fiscalité et provisions</summary><div class="in">'+fiscHtml()+'</div></details>';
-h+='<details><summary>📈 Patrimoine et projection</summary><div class="in"><b>Où j\'en suis</b>'+kvT(D.t.pat)+'<div class="sp"></div><b>Où je serai à la fin du mois</b>'+kvT(D.t.prj)+'</div></details>';
-h+='<details><summary>📅 Mon année mois par mois</summary><div class="in">'+tbl(D.t.ann,[0,1,2,6,7],["Mois","Base","Net pro","Perso","Reste"])+'</div></details>';
-h+='<details><summary>📋 Journal de cet appareil</summary><div class="in">'+(JSON.parse(LS.getItem("journal")||"[]").slice(0,25).map(function(j){return '<div class="kv" style="font-size:12px"><span>'+esc(j.a)+'</span><span class="sub">'+new Date(j.t).toLocaleString("fr-CA",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})+'</span></div>';}).join("")||'<div class="sub">Aucune modification faite depuis cet appareil.</div>')+'</div></details>';
-h+='<details open><summary>⚙️ Réglages</summary><div class="in"><div class="kv"><span>Compte Microsoft</span><b>'+esc(account&&account.username||"—")+'</b></div><div class="kv"><span>Fichier</span><b>'+esc(LS.getItem("fileName")||"—")+'</b></div><div class="kv"><span>Version de l\'appli</span><b>'+VERSION+'</b></div><div class="sp"></div><button class="btn sec" data-act="changeFile">Changer de fichier</button><div class="sp"></div><button class="btn sec" data-act="refreshHard">Vider la mémoire et recharger</button><div class="sp"></div><button class="btn sec" data-act="logout">Se déconnecter</button><div class="sp"></div><button class="btn bad" data-act="reset">Tout réinitialiser</button></div></details>';
+var h='<h2 style="margin-top:6px">Plus</h2>';
+var data=D||{},t=data.t||{},fails=Array.isArray(data._fails)?data._fails:[];
+var unavailable='<div class="sub">Données non disponibles. Actualise le classeur.</div>';
+if(!D)h+='<div class="msg w" style="margin-bottom:10px">Les données Excel ne sont pas encore disponibles. Les réglages restent accessibles.</div>';
+h+=plusSection("💼 Situation professionnelle",function(){
+var p=t.pro,x="";
+if(Array.isArray(p)&&p.length>=3&&Array.isArray(p[0])&&Array.isArray(p[1])&&Array.isArray(p[2])){[0,3,7,11].forEach(function(c){if(p[0][c])x+='<div class="kv"><span><b>'+esc(p[0][c])+'</b><br><span class="sub">'+esc(p[2][c])+'</span></span><b>'+esc(p[1][c])+'</b></div>';});}
+else x+=unavailable;
+return x+'<div class="sp"></div><div class="sub">Mois par mois (revenus nets des sources, dépenses pro)</div>'+tbl(t.ann2,[0,3,5,6,7],["Mois","ESI net","SQ net","Dép. pro","Net"]);
+});
+h+=plusSection("🏛️ Fiscalité et provisions",function(){return D&&data.K&&Array.isArray(data.evt)&&fails.indexOf("kpi")<0&&fails.indexOf("evt")<0?fiscHtml():unavailable;});
+h+=plusSection("📈 Patrimoine et projection",function(){return "<b>Où j'en suis</b>"+kvT(t.pat)+'<div class="sp"></div><b>Où je serai à la fin du mois</b>'+kvT(t.prj);});
+h+=plusSection("📅 Mon année mois par mois",function(){return tbl(t.ann,[0,1,2,6,7],["Mois","Base","Net pro","Perso","Reste"]);});
+h+=plusSection("📋 Journal de cet appareil",function(){
+var j=JSON.parse(LS.getItem("journal")||"[]");
+if(!Array.isArray(j))throw new Error("Journal invalide");
+return j.filter(function(x){return x&&typeof x==="object";}).slice(0,25).map(function(x){return '<div class="kv" style="font-size:12px"><span>'+esc(x.a)+'</span><span class="sub">'+esc(new Date(x.t).toLocaleString("fr-CA",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}))+'</span></div>';}).join("")||'<div class="sub">Aucune modification faite depuis cet appareil.</div>';
+});
+h+=plusSettings();
 $("v-plus").innerHTML=h;
 }
 function fiscHtml(){
@@ -672,7 +691,7 @@ case "saveS":saveS(+g("k"));break;
 case "delS":delS(+g("k"));break;
 case "changeFile":LS.removeItem("fileId");FILE=null;D=null;showSetup(true);break;
 case "refreshHard":LS.removeItem("cache2");D=null;TINFO={};AUX={};loadAll(true);break;
-case "logout":pca.logoutRedirect({account:account,postLogoutRedirectUri:REDIR});break;
+case "logout":if(pca)pca.logoutRedirect({account:account,postLogoutRedirectUri:REDIR});else say("Aucune session Microsoft active.","w");break;
 case "reset":if(confirm("Effacer tous les réglages de cet appareil ?")){LS.clear();location.reload();}break;
 }
 });
