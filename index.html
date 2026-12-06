@@ -67,8 +67,9 @@ th{color:#5b6675;font-size:11px}
  </div>
  <div id="choixFichier" class="hide">
   <h2>Choisis ton fichier Excel</h2>
-  <div class="box"><input id="q" placeholder="Nom du fichier (ex. Gestion)" value="Gestion"><div class="sp"></div>
-  <button class="btn sec" onclick="chercherFichier()">Chercher dans mon OneDrive</button><div id="resFichiers"></div></div>
+  <div class="box"><button class="btn sec" onclick="parcourir()">Parcourir mon OneDrive</button><div id="resFichiers"></div>
+  <div class="sp"></div><label>Ou colle l'ID du fichier</label><input id="fid" placeholder="ex. A1B2C3D4E5F6!12345" autocapitalize="off" autocorrect="off"><div class="sp"></div>
+  <button class="btn" onclick="choisirId()">Utiliser cet ID</button></div>
  </div>
 </section>
 
@@ -208,16 +209,22 @@ async function feuille(f,adr){var r=await gfetch(W("/worksheets('"+encodeURIComp
 async function colonne(t,c){var r=await gfetch(W("/tables('"+t+"')/columns('"+encodeURIComponent(c)+"')/dataBodyRange?$select=values"));return r.values.map(function(x){return x[0];});}
 
 /* ---------- choix du fichier ---------- */
-async function chercherFichier(){
-  say("Recherche…");
+var LISTE=[];
+async function parcourir(id){
+  say("Chargement…");
   try{
-    var r=await gfetch("/me/drive/root/search(q='"+encodeURIComponent($("q").value.trim())+"')?$select=id,name,parentReference");
-    var l=(r.value||[]).filter(function(x){return /\.(xlsx|xlsm)$/i.test(x.name);});
-    $("resFichiers").innerHTML=l.length?l.map(function(x){return '<div class="row"><span>'+esc(x.name)+'</span><button class="btn mini" onclick="choisir(\''+x.id+'\',\''+esc(x.name).replace(/'/g,"")+'\')">Choisir</button></div>';}).join(""):'<div class="row">Aucun fichier trouvé.</div>';
+    var p=id?"/me/drive/items/"+id+"/children":"/me/drive/root/children";
+    var r=await gfetch(p+"?$top=200&$select=id,name,folder,file");
+    LISTE=(r.value||[]).filter(function(x){return x.folder||/\.(xlsx|xlsm)$/i.test(x.name);});
+    LISTE.sort(function(x,y){return (y.folder?1:0)-(x.folder?1:0)||x.name.localeCompare(y.name);});
+    var h=id?'<div class="row"><span>⬆ Racine</span><button class="btn mini sec" onclick="parcourir()">Retour</button></div>':"";
+    h+=LISTE.map(function(x,i){return '<div class="row"><span>'+(x.folder?"📁 ":"📄 ")+esc(x.name)+'</span><button class="btn mini'+(x.folder?" sec":"")+'" onclick="clic('+i+')">'+(x.folder?"Ouvrir":"Choisir")+'</button></div>';}).join("");
+    $("resFichiers").innerHTML=h||'<div class="row">Aucun fichier Excel ni dossier ici.</div>';
     say("");
   }catch(e){say(e.message,"e");}
 }
-function choisir(id,nom){LS.setItem("fileId",id);LS.setItem("fileName",nom);FILE=id;$("tabs").classList.remove("hide");show("accueil");rafraichir();}
+function clic(i){var x=LISTE[i];if(x.folder)parcourir(x.id);else choisir(x.id,x.name);}
+function choisirId(){var v=$("fid").value.trim();if(!v){say("Colle l'ID du fichier.","e");return;}choisir(v,"Fichier (ID)");}
 
 /* ---------- affichage ---------- */
 var DATA=null;
