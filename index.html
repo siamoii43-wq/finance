@@ -9,7 +9,6 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#1F3A5F">
 <title>Finance perso</title>
-<script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;font-family:-apple-system,system-ui,"Segoe UI",sans-serif;background:#f2f4f8;color:#1b2430;padding-bottom:84px}
@@ -146,6 +145,7 @@ function show(v){["setup","accueil","ajouter","histo","reglages"].forEach(functi
   var bs=document.querySelectorAll(".tabs button");for(var i=0;i<bs.length;i++)bs[i].classList.toggle("on",bs[i].getAttribute("data-v")===v);
   window.scrollTo(0,0);}
 function num(t){if(typeof t==="number")return t;var s=String(t).replace(/[\s\u00a0\u202f$]/g,"").replace(",",".");var n=parseFloat(s);return isNaN(n)?0:n;}
+function money(n){return n.toLocaleString("fr-CA",{style:"currency",currency:"CAD",maximumFractionDigits:0});}
 function serial(iso){var p=iso.split("-");return Math.round(Date.UTC(+p[0],+p[1]-1,+p[2])/86400000)+25569;}
 function today(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2);}
 function cell(t){return t==null?"":String(t);}
@@ -273,7 +273,7 @@ async function chargerListes(){
     if(!$("d-date").value)$("d-date").value=today();if(!$("v-date").value)$("v-date").value=today();
   }catch(e){say(e.message,"e");}
 }
-async function ligneVide(table,col){
+async function ligneVide(table,col,largeur){
   var v=await colonne(table,col);
   for(var i=0;i<v.length;i++){if(v[i]===""||v[i]==null)return i;}
   return -1;
@@ -327,8 +327,14 @@ function plusHisto(){histMax+=60;afficherHisto();}
 /* ---------- navigation ---------- */
 document.querySelectorAll(".tabs button").forEach(function(b){b.addEventListener("click",function(){show(b.getAttribute("data-v"));});});
 document.addEventListener("visibilitychange",function(){if(!document.hidden&&FILE&&pca)rafraichir();});
-if(!LS.getItem("clientId")){show("setup");}else{initAuth();}
+function chargerMsal(){return new Promise(function(res,rej){
+ var urls=["https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js","https://unpkg.com/@azure/msal-browser@2.38.3/lib/msal-browser.min.js","https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"];
+ var i=0;(function next(){
+  if(window.msal&&window.msal.PublicClientApplication)return res();
+  if(i>=urls.length)return rej(new Error("Impossible de charger la bibliothèque de connexion Microsoft. Désactive ton bloqueur de publicités pour cette page, puis recharge."));
+  var s=document.createElement("script");s.src=urls[i++];s.onload=next;s.onerror=next;document.head.appendChild(s);
+ })();});}
+if(!LS.getItem("clientId")){show("setup");}else{chargerMsal().then(initAuth).catch(function(e){say(e.message,"e");});}
 </script>
 </body>
- <script>window.onerror=function(m,s,l){document.body.insertAdjacentHTML('afterbegin','<pre style="background:#fde8e8;color:#900;padding:10px;font-size:12px;white-space:pre-wrap">Erreur : '+m+' (ligne '+l+')</pre>');};</script>
 </html>
