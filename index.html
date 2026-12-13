@@ -150,7 +150,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.1.3";
+var VERSION="2.1.2";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",loading=false,saving=false;
@@ -288,10 +288,10 @@ await patchRow(info,row,vals);
 log("Ajout dans "+t+" (ligne "+row+")");
 return {row:row,idx:i};
 }
-var NAMES=[["kpi","names/app_KPI/range?$select=values"],["vue","names/app_Vue/range?$select=values"],["fin","names/app_Financements/range?$select=values"],["evt","names/app_Evenements/range?$select=values"],["alr","names/app_Alertes/range?$select=values"],["pay","names/app_APayer/range?$select=values"],["cmp","names/app_Compo/range?$select=values"],["bud","tables('tblBudgetPerso')/range?$select=values"],["pat","names/app_Patrimoine/range?$select=text"],["prj","names/app_ProjectionMois/range?$select=text"],["ann","names/app_PersoMonAnnee/range?$select=text"],["pro","names/app_Cartes/range?$select=text"],["ann2","names/app_MonAnnee/range?$select=text"],["factRev","tables('Facturation')/range?$select=values"],["prestRev","tables('tblPrestations')/range?$select=values"],["esiRev","tables('tblPrevisionsESI')/range?$select=values"],["conRev","tables('tblConsolidee')/range?$select=values"],["recuRev","tables('tblEncaissements')/range?$select=values"],["sqRev","worksheets('"+q("Paramètres")+"')/range(address='C17:C18')?$select=values"]];
+var NAMES=[["kpi","names/app_KPI/range?$select=values"],["vue","names/app_Vue/range?$select=values"],["fin","names/app_Financements/range?$select=values"],["evt","names/app_Evenements/range?$select=values"],["alr","names/app_Alertes/range?$select=values"],["pay","names/app_APayer/range?$select=values"],["cmp","names/app_Compo/range?$select=values"],["bud","tables('tblBudgetPerso')/range?$select=values"],["pat","names/app_Patrimoine/range?$select=text"],["prj","names/app_ProjectionMois/range?$select=text"],["ann","names/app_PersoMonAnnee/range?$select=text"],["pro","names/app_Cartes/range?$select=text"],["ann2","names/app_MonAnnee/range?$select=text"]];
 async function loadAll(force){
 if(loading||saving)return;loading=true;$("bref").textContent="…";
-var cached=LS.getItem("cache213");
+var cached=LS.getItem("cache212");
 if(!force&&cached&&!D){try{var c=JSON.parse(cached);D=parse(c.raw);$("maj").textContent="données de "+new Date(c.t).toLocaleTimeString("fr-CA",{hour:"2-digit",minute:"2-digit"});render();}catch(e){}}
 if(!D)say("Excel se réveille, un instant…");
 try{
@@ -299,10 +299,10 @@ if(!sessionId)await openSession();
 var out=await batch(NAMES.map(function(n){return {url:WB("/"+n[1])};}));
 var raw={},fails=[];
 out.forEach(function(o,i){if(o.ok)raw[NAMES[i][0]]=o.body;else fails.push(NAMES[i][0]);});
-if(fails.filter(function(k){return !/Rev$/.test(k);}).length>=7)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
+if(fails.length>=7)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
 D=parse(raw);D._fails=fails;
 try{alrRefresh(raw,D);}catch(e){console.warn("Préférences alertes",e);}
-try{LS.setItem("cache213",JSON.stringify({t:Date.now(),raw:raw}));}catch(e){}
+try{LS.setItem("cache212",JSON.stringify({t:Date.now(),raw:raw}));}catch(e){}
 $("maj").textContent="à jour "+new Date().toLocaleTimeString("fr-CA",{hour:"2-digit",minute:"2-digit"});
 say(fails.length?"Certaines données n'ont pas pu être lues : "+fails.join(", ")+".":"",fails.length?"w":"");
 HIST=null;SAISIES=null;
@@ -320,7 +320,6 @@ d.payOK=payValid(raw.pay);
 d.pay=d.payOK?objs(raw.pay.values).filter(function(o){return String(o["Dette"]||"").trim()&&isNum(o["Échéance"])&&o["Échéance"]>0&&isNum(o["Montant"])&&o["Montant"]>0;}):[];
 d.cmp={};(raw.cmp?objs(raw.cmp.values):[]).forEach(function(o){if(o["Indicateur"]==="")return;(d.cmp[o["Indicateur"]]=d.cmp[o["Indicateur"]]||[]).push(o);});
 d.bud=(raw.bud?objs(raw.bud.values):[]).filter(function(o){return o["Catégorie"]!=="";});
-d.income=incomeBuild(raw,todaySerial());
 d.t={pat:raw.pat&&raw.pat.text,prj:raw.prj&&raw.prj.text,ann:raw.ann&&raw.ann.text,pro:raw.pro&&raw.pro.text,ann2:raw.ann2&&raw.ann2.text};
 return d;
 }
@@ -388,43 +387,6 @@ async function confirmPay(key){if(saving||loading)return toast("Actualisation en
  try{log("Échéance confirmée : "+p["Dette"]+" · "+fdate(p["Échéance"],true));}catch(e){}
  HIST=null;SAISIES=null;closeModal();toast("Paiement confirmé dans Excel.");saving=false;await loadAll(true);
  }catch(e){toast(e.message);}finally{saving=false;if(b)b.disabled=false;}}
-// Lecture seule : revenus futurs, sans modifier les formules ni les tables Excel.
-function incomeBuild(raw,today){
- var rows=[],notes=[],missing=[],keys={factRev:["N° facture","Mois travaillé","Encaissement prévu","Solde à recevoir"],prestRev:["Source","Fin de période","Revenu validé Brut","Statut prestation"],esiRev:["Mois travaillé","Date d’encaissement prévue","Revenu projeté HT"],conRev:["Mois","Source","Revenu brut / HT","Disponible après cotisations et impôts"],recuRev:["Date de réception","Source","Disponible après réserve réelle"]};
- function get(k){var v=raw[k]&&raw[k].values;if(!Array.isArray(v)||!Array.isArray(v[0])||!keys[k].every(function(h){return v[0].indexOf(h)>=0;})){missing.push(k);return null;}return objs(v);}
- function pos(n){return isNum(n)&&n>0;}
- function date(n){return isNum(n)&&n>=30000&&n<73000;}
- function month(n){if(!date(n))return null;var d=sd(n);return Math.round(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)/864e5)+25569;}
- function end(m){var d=sd(m);return Math.round(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)/864e5)+25569;}
- function norm(x){return String(x||"").trim().toUpperCase();}
- function sum(a){return a.reduce(function(s,x){return s+x;},0);}
- var f=get("factRev"),p=get("prestRev"),e=get("esiRev"),c=get("conRev"),r=get("recuRev"),par=raw.sqRev&&raw.sqRev.values;
- var anchor=par&&par[0]&&par[0][0],step=par&&par[1]&&par[1][0];
- if(!date(anchor)||!Number.isInteger(step)||step<1||step>31)missing.push("sqRev");
- var byMonth={},invoiced={},seen={},pending={};
- if(e)e.forEach(function(x){var m=month(x["Mois travaillé"]);if(m)byMonth[m]=x;});
- function netRate(m){var x=byMonth[m];if(!x||!pos(x["Revenu projeté HT"]))return null;var h=["Réserve RRQ (mois gagné)","Réserve RQAP (mois gagné)","Réserve FSS (mois gagné)","Réserve impôt fédéral (mois gagné)","Réserve impôt Québec (mois gagné)"];if(!h.every(function(k){return isNum(x[k]);}))return null;return Math.max(0,Math.min(1,1-sum(h.map(function(k){return x[k];}))/x["Revenu projeté HT"]));}
- if(f)f.forEach(function(x){var id=String(x["N° facture"]||"").trim(),m=month(x["Mois travaillé"]),b=x["Solde à recevoir"],s=norm(x["Statut"]);if(!id)return;if(m)invoiced[m]=true;if(!pos(b))return;if(seen[id]){notes.push("Facture en double détectée : vérifier Excel.");return;}seen[id]=true;var ht=x["Montant HT"],ttc=x["Total TTC"],rate=netRate(m),part=pos(ttc)&&isNum(ht)?b*ht/ttc:null;rows.push({kind:"fact",label:id,date:date(x["Encaissement prévu"])?x["Encaissement prévu"]:null,amount:b,gross:part,net:rate!==null&&part!==null?part*rate:null,status:s==="ÉMISE"||s==="EN RETARD"?"Facture émise":"Facture à vérifier",basis:"Solde à recevoir TTC"});});
- if(p&&f)p.forEach(function(x){if(norm(x["Source"])!=="ESI"||norm(x["Statut prestation"])!=="À FACTURER"||!pos(x["Revenu validé Brut"]))return;var m=month(x["Fin de période"]);if(!m){notes.push("Une prestation à facturer a une date manquante.");return;}if(invoiced[m]){notes.push("Prestations à facturer sur un mois déjà facturé : non additionnées, à vérifier dans Excel.");return;}pending[m]=(pending[m]||0)+x["Revenu validé Brut"];});
- Object.keys(pending).forEach(function(k){var m=+k,x=byMonth[m],a=pending[k],d=x&&x["Date d’encaissement prévue"],rate=netRate(m);rows.push({kind:"prest",label:"ESI — "+sd(m).toLocaleDateString("fr-CA",{month:"long",year:"numeric",timeZone:"UTC"}),date:date(d)?d:null,amount:a,gross:a,net:rate===null?null:a*rate,status:"À facturer",basis:"HT, taxes éventuelles exclues"});});
- if(c&&r&&date(anchor)&&Number.isInteger(step)&&step>=1&&step<=31){
-  c.forEach(function(x){if(norm(x["Source"])!=="SQ")return;var m=month(x["Mois"]),net=x["Disponible après cotisations et impôts"],gross=x["Revenu brut / HT"];if(!m||end(m)<=today||m>today+90||!pos(net))return;
-   var dates=[],start=Math.max(0,Math.ceil((m-anchor)/step));for(var d=anchor+start*step;d<end(m);d+=step)dates.push(d);if(!dates.length){notes.push("Prévision SQ sans date de paie correspondante.");return;}
-   var received=r.filter(function(y){return norm(y["Source"])==="SQ"&&month(y["Date de réception"])===m&&y["Date de réception"]<=today&&isNum(y["Disponible après réserve réelle"])&&y["Disponible après réserve réelle"]>0;});
-   var remaining=Math.max(0,net-sum(received.map(function(y){return y["Disponible après réserve réelle"];})));
-   dates.filter(function(d){return d>=today&&d<=today+90&&!received.some(function(y){return Math.floor(y["Date de réception"])===d;});}).forEach(function(d){var a=Math.min(net/dates.length,remaining);if(a<0.005)return;remaining-=a;rows.push({kind:"sq",label:"SQ — Paie prévue",date:d,amount:a,gross:pos(gross)?gross/dates.length:null,net:a,status:"Estimation",basis:"Net estimé"});});
-  });
- }
- rows.sort(function(a,b){return (a.date||Infinity)-(b.date||Infinity);});return {rows:rows,missing:missing,notes:Array.from(new Set(notes))};
-}
-function incomeHtml(){
- var v=D.income||{rows:[],missing:["revenus"],notes:[]};var h="";var labels={fact:"ESI — Factures à encaisser",prest:"ESI — Prestations à facturer",sq:"SQ — Prochaines paies"};var bases={fact:"Solde TTC",prest:"Brut HT",sq:"Net estimé (90 jours)"};
- if(v.missing.length)h+='<div class="msg w">Données incomplètes : '+esc(v.missing.join(", "))+'. Les totaux peuvent être incomplets.</div>';
- Object.keys(labels).forEach(function(k){var rr=v.rows.filter(function(x){return x.kind===k;});var total=rr.reduce(function(s,x){return s+x.amount;},0);h+='<div class="kv"><span><b>'+esc(labels[k])+'</b><br><span class="sub">'+esc(bases[k])+'</span></span><b>'+money(total,true)+'</b></div>';h+=rr.map(function(x){return '<div class="li"><div class="t"><b>'+esc(x.label)+'</b><span>'+esc(x.date?fdate(x.date,true):"Date à confirmer")+' · '+esc(x.status)+'</span><span>Brut HT / salarial : '+money(x.gross,true)+' · Net estimé : '+money(x.net,true)+'</span></div><div class="a">'+money(x.amount,true)+'</div></div>';}).join("")||'<div class="sub" style="padding:5px 12px">Aucun élément identifié.</div>';});
- v.notes.forEach(function(n){h+='<div class="msg w">'+esc(n)+'</div>';});
- return h+'<div class="sub" style="padding:10px 12px">Factures et prestations ouvertes : toutes dates. SQ : paies sur 90 jours, estimées à partir du net mensuel Excel et du calendrier de paie. Net ESI estimé selon les provisions du mois travaillé, hors dépenses pro. Pas de total commun TTC/HT/net. Les montants estimés ne modifient pas le disponible ni les soldes.</div>';
-}
-
 function rAccueil(){
 var K=D.K,h="";
 var dispo=K.disponible;
@@ -434,13 +396,12 @@ var fm=K.fin_mois;
 h+=kpi("Liquidités totales",K.liquidites,"Perso "+money(K.liquidites_perso)+" · Pro "+money(K.liquidites_pro),"liquidites",K.liquidites>0?"g":"r");
 h+=kpi("Dettes et cartes",K.dettes_total,"Cartes "+money(K.cartes)+" · Financements "+money(K.financements),"dettes",K.dettes_total>K.liquidites*3?"w":"");
 h+=kpi("Disponible projeté fin de mois",fm,"Revenus à venir "+money(K.revenus_a_venir),"fin_mois",fm<0?"r":(fm<K.oblig_mois?"w":"g"));
-h+=kpi("Factures à encaisser",K.encaissements,"Dont sous 30 jours : "+money(K.encaissements_30j),"encaissements","");
+h+=kpi("Encaissements attendus",K.encaissements,"Dont sous 30 jours : "+money(K.encaissements_30j),"encaissements","");
 h+='</div>';
 h+='<div class="grid2"><div>';
 h+='<h2>Actions prioritaires</h2><div class="card">';
 h+=alrHtml();
 h+='</div>';
-h+='<h2>Revenus à venir</h2><div class="card">'+incomeHtml()+'</div>';
 h+='<h2>Mes comptes <small>Total liquidités '+money(K.liquidites)+'</small></h2><div class="card">';
 var cp=D.vue.filter(function(v){return v["Groupe"]!=="Cartes de crédit";});
 h+=cp.map(function(v){return '<div class="li" data-act="fiche" data-c="'+esc(v["Compte"])+'"><div class="ic">'+(ICONS[v["Type"]]||"🏦")+'</div><div class="t"><b>'+esc(v["Compte"])+'</b><span>'+esc(v["Type"])+' · '+esc(v["Portée"])+'</span></div><div class="a">'+money(v["Solde actuel"],true)+'</div></div>';}).join("")||'<div class="li">Aucun compte.</div>';
@@ -817,7 +778,7 @@ $("resFichiers").innerHTML=h||'<div class="li">Aucun fichier Excel ni dossier ic
 }catch(e){say(e.message,"e");}
 }
 function pick(id,nom){if(!id){say("Aucun fichier sélectionné.","e");return;}
-FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};LS.removeItem("cache213");
+FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};LS.removeItem("cache212");
 LS.setItem("fileId",id);LS.setItem("fileName",nom||id);$("choixFichier").classList.add("hide");startApp();}
 document.addEventListener("click",function(ev){
 var t=ev.target.closest("[data-act],[data-tab]");if(!t)return;
@@ -857,7 +818,7 @@ case "editS":editS(+g("k"));break;
 case "saveS":saveS(+g("k"));break;
 case "delS":delS(+g("k"));break;
 case "changeFile":LS.removeItem("fileId");FILE=null;D=null;showSetup(true);break;
-case "refreshHard":LS.removeItem("cache213");D=null;TINFO={};AUX={};loadAll(true);break;
+case "refreshHard":LS.removeItem("cache212");D=null;TINFO={};AUX={};loadAll(true);break;
 case "logout":if(pca)pca.logoutRedirect({account:account,postLogoutRedirectUri:REDIR});else say("Aucune session Microsoft active.","w");break;
 case "reset":if(confirm("Effacer tous les réglages de cet appareil ?")){LS.clear();location.reload();}break;
 }
