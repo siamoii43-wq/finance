@@ -48,6 +48,9 @@ h2 small{font-weight:500;text-transform:none;letter-spacing:0;color:var(--mut)}
 .li .a{font-weight:700;white-space:nowrap;font-size:14.5px}
 .alert{display:flex;gap:10px;align-items:flex-start;padding:11px 0;border-bottom:1px solid var(--line);font-size:13.5px;cursor:pointer}
 .alert:last-child{border:0}
+.alert .alr-link{display:flex;gap:10px;align-items:flex-start;flex:1;min-width:0;cursor:pointer}
+.alert .alr-menu{border:0;background:#e8edf5;color:#16325c;border-radius:8px;font:inherit;font-weight:700;padding:7px 10px;min-width:36px;cursor:pointer}
+.alert .alr-menu:disabled{opacity:.5;cursor:default}
 .dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
 .dot.rouge{background:var(--bad)}.dot.orange{background:var(--warn)}.dot.vert{background:var(--ok)}
 .chip{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:20px;background:#e8ecf3;color:var(--mut);vertical-align:middle}
@@ -145,10 +148,10 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.0.1";
+var VERSION="2.1.1";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
-var D=null,HIST=null,SAISIES=null,TAB="accueil",loading=false;
+var D=null,HIST=null,SAISIES=null,TAB="accueil",loading=false,saving=false;
 function $(i){return document.getElementById(i);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
@@ -195,7 +198,7 @@ catch(e){await pca.acquireTokenRedirect({scopes:SCOPES});return null;}
 function saveClient(){var v=$("cid").value.trim();if(!/^[0-9a-f-]{36}$/i.test(v)){say("Cet ID n'a pas le bon format (36 caractères avec tirets).","e");return;}LS.setItem("clientId",v);location.reload();}
 async function gfetch(path,opt,tries){
 tries=tries||0;opt=opt||{};
-var tk=await token();if(!tk)return null;
+var tk=await token();if(!tk)throw new Error("Connexion Microsoft requise. Reconnecte-toi puis vérifie la saisie avant de réessayer.");
 var h={"Authorization":"Bearer "+tk,"Content-Type":"application/json"};
 if(sessionId&&path.indexOf("/workbook")>=0&&path.indexOf("createSession")<0)h["workbook-session-id"]=sessionId;
 var res;
@@ -242,7 +245,7 @@ if(TINFO[t])return TINFO[t];
 var r=await gfetch(WB("/tables('"+t+"')/headerRowRange?$select=address,values"));
 var m=/^(?:'(.+)'|([^!']+))!([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(r.address);
 if(!m)throw new Error("Adresse inattendue pour "+t+" : "+r.address);
-TINFO[t]={sheet:m[1]||m[2],c1:colIdx(m[3]),hr:+m[4],headers:r.values[0]};
+TINFO[t]={table:t,sheet:m[1]||m[2],c1:colIdx(m[3]),hr:+m[4],headers:r.values[0]};
 return TINFO[t];
 }
 async function tcol(t,h){var r=await gfetch(WB("/tables('"+t+"')/columns('"+q(h)+"')/dataBodyRange?$select=values"));return r.values.map(function(x){return x[0];});}
@@ -252,28 +255,40 @@ var idx=[];info.headers.forEach(function(h,i){if(Object.prototype.hasOwnProperty
 var runs=[];idx.forEach(function(i){var l=runs[runs.length-1];if(l&&l.to===i-1){l.to=i;l.v.push(vals[info.headers[i]]);}else runs.push({from:i,to:i,v:[vals[info.headers[i]]]});});
 return runs;
 }
+function mappedVals(info,vals){
+var aliases=info.table==="tblDepensesPerso"?{"Compte":["Compte utilisé"],"Note":["Source"]}:info.table==="tblVirements"?{"De (compte)":["De","Compte source"],"Vers (compte)":["Vers","Compte destination","Destinataire"],"Note":["Source"]}:{};
+var out={};Object.keys(vals).forEach(function(k){var a=[k].concat(aliases[k]||[]),h=a.find(function(x){return info.headers.indexOf(x)>=0&&!Object.prototype.hasOwnProperty.call(out,x);});if(h)out[h]=vals[k];else if(info.table==="tblDepensesPerso"||info.table==="tblVirements")throw new Error("Colonne introuvable dans "+info.table+" : "+k+". Colonnes Excel : "+info.headers.join(", "));});return out;
+}
+function equalCell(a,b){if(b==="")return a==null||a==="";return a===b||(typeof b==="number"&&typeof a==="number"&&Math.abs(a-b)<0.0000001);}
 async function patchRow(info,sheetRow,vals){
-var runs=runsFor(info,vals);
-var reqs=runs.map(function(r){var a=letter(info.c1+r.from)+sheetRow+":"+letter(info.c1+r.to)+sheetRow;
-return {method:"PATCH",url:WB("/worksheets('"+q(info.sheet)+"')/range(address='"+a+"')"),body:{values:[r.v]}};});
-var out=await batch(reqs);
-for(var i=0;i<out.length;i++)if(!out[i].ok)throw new Error(out[i].err?out[i].err.message:"Écriture refusée par Excel (code "+out[i].status+").");
+var runs=runsFor(info,mappedVals(info,vals));
+if(!runs.length)throw new Error("Aucune colonne compatible : aucune écriture effectuée.");
+for(var i=0;i<runs.length;i++){
+var r=runs[i],a=letter(info.c1+r.from)+sheetRow+":"+letter(info.c1+r.to)+sheetRow;
+var url=WB("/worksheets('"+q(info.sheet)+"')/range(address='"+a+"')");
+await gfetch(url,{method:"PATCH",body:{values:[r.v]}});
+var check=await gfetch(url+"?$select=values");
+if(!check||!check.values||!check.values[0]||!r.v.every(function(v,j){return equalCell(check.values[0][j],v);}))throw new Error("Écriture non confirmée dans Excel (ligne "+sheetRow+"). Vérifie cette ligne avant de réessayer.");
+}
 }
 async function addRow(t,keyH,vals,opt){
-opt=opt||{};
-var info=await tinfo(t);
-if(opt.token&&opt.tokenH){var nv=await tcol(t,opt.tokenH);var k=nv.indexOf(opt.token);if(k>=0)return {dup:true,row:info.hr+1+k,saved:true};}
+opt=opt||{};delete TINFO[t];
+var info=await tinfo(t),mapped=mappedVals(info,vals);
+if(info.headers.indexOf(keyH)<0)throw new Error("Colonne clé introuvable : "+keyH);
+if(opt.token&&opt.tokenH){var probe={};probe[opt.tokenH]=vals[opt.tokenH];var tokenH=Object.keys(mappedVals(info,probe))[0];if(!tokenH)throw new Error("Colonne de suivi introuvable.");var nv=await tcol(t,tokenH);var k=nv.indexOf(vals[opt.tokenH]);if(k>=0){var body=await tbody(t),line=body[k+1];if(line&&Object.keys(mapped).every(function(h){return equalCell(line[info.headers.indexOf(h)],mapped[h]);}))return {dup:true,row:info.hr+1+k,saved:true};throw new Error("Saisie partielle détectée à la ligne "+(info.hr+1+k)+". Vérifie Excel avant de réessayer.");}}
 if(opt.fp){var body=await tbody(t);var h=body[0];var same=body.slice(1).some(function(r){return opt.fp.every(function(f){return String(r[h.indexOf(f)])===String(vals[f]);});});if(same)return {dup:true,saved:false};}
 var keys=await tcol(t,keyH);var i=keys.findIndex(function(x){return x===""||x==null;});
 if(i<0)throw new Error("Le tableau est plein : agrandis-le dans Excel.");
 var row=info.hr+1+i;
+// A date vide ne suffit pas : ne pas écraser une saisie partielle.
+if(t==="tblDepensesPerso"||t==="tblVirements"){var existing=(await tbody(t))[i+1];if(!existing||Object.keys(mapped).some(function(h){var x=existing[info.headers.indexOf(h)];return x!==""&&x!=null;}))throw new Error("La ligne "+row+" contient déjà des données. Vérifie Excel avant de réessayer.");}
 await patchRow(info,row,vals);
 log("Ajout dans "+t+" (ligne "+row+")");
 return {row:row,idx:i};
 }
 var NAMES=[["kpi","names/app_KPI/range?$select=values"],["vue","names/app_Vue/range?$select=values"],["fin","names/app_Financements/range?$select=values"],["evt","names/app_Evenements/range?$select=values"],["alr","names/app_Alertes/range?$select=values"],["cmp","names/app_Compo/range?$select=values"],["bud","tables('tblBudgetPerso')/range?$select=values"],["pat","names/app_Patrimoine/range?$select=text"],["prj","names/app_ProjectionMois/range?$select=text"],["ann","names/app_PersoMonAnnee/range?$select=text"],["pro","names/app_Cartes/range?$select=text"],["ann2","names/app_MonAnnee/range?$select=text"]];
 async function loadAll(force){
-if(loading)return;loading=true;$("bref").textContent="…";
+if(loading||saving)return;loading=true;$("bref").textContent="…";
 var cached=LS.getItem("cache2");
 if(!force&&cached&&!D){try{var c=JSON.parse(cached);D=parse(c.raw);$("maj").textContent="données de "+new Date(c.t).toLocaleTimeString("fr-CA",{hour:"2-digit",minute:"2-digit"});render();}catch(e){}}
 if(!D)say("Excel se réveille, un instant…");
@@ -284,6 +299,7 @@ var raw={},fails=[];
 out.forEach(function(o,i){if(o.ok)raw[NAMES[i][0]]=o.body;else fails.push(NAMES[i][0]);});
 if(fails.length>=6)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
 D=parse(raw);D._fails=fails;
+try{await alrSyncNow(fails.indexOf("alr")<0&&alrFreshAlerts(raw.alr)?D.alr:null,false);}catch(e){console.warn("Préférences alertes",e);}
 try{LS.setItem("cache2",JSON.stringify({t:Date.now(),raw:raw}));}catch(e){}
 $("maj").textContent="à jour "+new Date().toLocaleTimeString("fr-CA",{hour:"2-digit",minute:"2-digit"});
 say(fails.length?"Certaines données n'ont pas pu être lues : "+fails.join(", ")+".":"",fails.length?"w":"");
@@ -313,13 +329,68 @@ window.scrollTo(0,0);render();
 function render(){
 // Les réglages doivent rester accessibles même si Excel ne répond pas.
 if(TAB==="plus"){rPlus();return;}
-if(!D)return;
+if(!D){if(TAB==="histo")$("v-histo").innerHTML='<div class="card pad">Chargement des données Excel. Si rien ne s’affiche, actualise ou vérifie le fichier dans Plus > Réglages.</div>';return;}
 if(TAB==="accueil")rAccueil();else if(TAB==="comptes")rComptes();else if(TAB==="ajouter")rAjouter();else if(TAB==="histo")rHisto();
 }
 function openModal(html){$("sheet").innerHTML=html;$("modal").classList.remove("hide");document.body.style.overflow="hidden";}
-function closeModal(){$("modal").classList.add("hide");document.body.style.overflow="";}
+function closeModal(){HXseq++;$("modal").classList.add("hide");document.body.style.overflow="";}
 function sheetHead(t){return '<div class="grab"><b>'+esc(t)+'</b><button class="ibtn" style="background:#dfe5ef;color:#16325c" data-act="closeModal">✕</button></div>';}
 var ICONS={"Compte chèques":"🏦","Compte pro":"💼","Épargne":"💰","Comptant":"💵","Carte de crédit":"💳"};
+// Alertes : preferences uniquement, jamais de modification de app_Alertes.
+var ALR_TABLE="tblAlertesIgnorees", ALR_HEADERS=["ID","Cle","Mode","Jusquau","Horodatage"], alrSync={scope:"",status:"unknown",message:""};
+function alrScope(){return "alertesIgnorees:v1:"+JSON.stringify([account&&(account.homeAccountId||account.username)||"",FILE||""]);}
+function alrStore(){try{var x=JSON.parse(LS.getItem(alrScope())||"{}");return {events:Array.isArray(x.events)?x.events.filter(alrValid):[],pending:Array.isArray(x.pending)?x.pending.filter(alrValid):[]};}catch(e){return {events:[],pending:[]};}}
+function alrSave(x){LS.setItem(alrScope(),JSON.stringify(x));}
+function alrText(a){return String(a["Texte"]==null?"":a["Texte"]).replace(/^\s*•\s*/,"").trim();}
+function alrKey(a){return JSON.stringify([String(a["Niveau"]||"").trim(),String(a["Cible"]||"").trim(),alrText(a)]);}
+function alrParts(k){try{var x=JSON.parse(k);return Array.isArray(x)&&x.length===3&&x.every(function(v){return typeof v==="string";})?x:null;}catch(e){return null;}}
+function alrValid(e){return !!(e&&typeof e.id==="string"&&e.id&&alrParts(e.key)&&["24h","7j","change","show"].indexOf(e.mode)>=0&&Number.isFinite(e.until)&&Number.isFinite(e.at)&&e.at>0);}
+function alrLatest(events){var m=new Map();events.filter(alrValid).forEach(function(e){var prev=m.get(e.key);if(!prev||e.at>prev.at||(e.at===prev.at&&e.id>prev.id))m.set(e.key,e);});return m;}
+function alrActive(e,now){return !!e&&(e.mode==="change"||((e.mode==="24h"||e.mode==="7j")&&e.until>now));}
+function alrEvent(key,mode,events){var now=Date.now(),prev=alrLatest(events).get(key);return {id:tok(),key:key,mode:mode,until:mode==="24h"?now+86400000:mode==="7j"?now+604800000:0,at:Math.max(now,prev?prev.at+1:0)};}
+function alrQueue(x,key,mode){var e=alrEvent(key,mode,x.events);x.events.push(e);x.pending.push(e);return e;}
+function alrState(){var x=alrStore();return alrLatest(x.events);}
+function alrStatus(){return alrSync.scope===alrScope()?alrSync.status:"unknown";}
+function alrNote(){var st=alrStatus(),n=alrStore().pending.length;return st==="ok"&&!n?"Préférences synchronisées avec Excel.":st==="missing"?"Préférences sur cet appareil. Crée tblAlertesIgnorees dans Excel pour les synchroniser.":st==="error"?"Synchronisation indisponible. Les préférences restent sur cet appareil ("+n+" en attente).":n?"Préférences sur cet appareil ("+n+" en attente).":"Préférences sur cet appareil ; synchronisation Excel facultative.";}
+function alrFreshAlerts(raw){return raw&&Array.isArray(raw.values)&&raw.values.length>0&&["Niveau","Texte","Cible"].every(function(h){return raw.values[0].indexOf(h)>=0;})&&raw.values.every(function(r){return !r.some(function(v){return typeof v==="string"&&/^#(?:REF!|VALUE!|VALEUR!|CALC!|SPILL!|PROPAGATION!|N\/A|DIV\/0!|NAME\?|NOM\?|NUM!|NULL!|CONNECT!|BUSY!)/i.test(v);});});}
+function alrResetChanged(x,alerts){var present=new Set(alerts.map(alrKey));alrLatest(x.events).forEach(function(e,k){if(e.mode==="change"&&!present.has(k))alrQueue(x,k,"show");});}
+async function alrSyncNow(alerts,force){
+ if(!FILE||!account)return;
+ var scope=alrScope(),x=alrStore();if(alrSync.scope!==scope)alrSync={scope:scope,status:"unknown",message:""};
+ try{
+  if(alrSync.status!=="missing"||force){
+   var r=await gfetch(WB("/tables('"+ALR_TABLE+"')/range?$select=values"));if(scope!==alrScope())return;
+   if(!r||!Array.isArray(r.values)||!r.values.length||ALR_HEADERS.some(function(h,i){return r.values[0][i]!==h;})||r.values[0].length!==ALR_HEADERS.length)throw new Error("En-têtes invalides dans "+ALR_TABLE+".");
+   x=alrStore();var remote=r.values.slice(1).map(function(v){return {id:v[0],key:v[1],mode:v[2],until:Number(v[3]),at:Number(v[4])};}).filter(alrValid);
+   var seen=new Set(remote.map(function(e){return e.id;}));var all=new Map();x.events.concat(remote).forEach(function(e){all.set(e.id,e);});x.events=Array.from(all.values());x.pending=x.pending.filter(function(e){return !seen.has(e.id);});
+   if(alerts)alrResetChanged(x,alerts);alrSave(x);
+   if(x.pending.length){
+    var pending=x.pending.slice(); // Un ajout identique peut être rejoué ; l'ID dédoublonne le journal.
+    await gfetch(WB("/tables('"+ALR_TABLE+"')/rows/add"),{method:"POST",body:{values:pending.map(function(e){return [e.id,e.key,e.mode,e.until,e.at];})}});
+    if(scope!==alrScope())return;
+    var check=await gfetch(WB("/tables('"+ALR_TABLE+"')/range?$select=values"));if(scope!==alrScope())return;
+    var ids=new Set((check.values||[]).slice(1).map(function(v){return v[0];}));x=alrStore();x.pending=x.pending.filter(function(e){return !ids.has(e.id);});alrSave(x);
+    if(x.pending.length)throw new Error("Certaines préférences n'ont pas été confirmées dans Excel.");
+   }
+   alrSync.status="ok";return;
+  }
+ }catch(e){if(scope!==alrScope())return;alrSync.status=/Élément introuvable dans le classeur/.test(e.message)?"missing":"error";alrSync.message=e.message;}
+ if(scope===alrScope()&&alerts){x=alrStore();alrResetChanged(x,alerts);alrSave(x);}
+}
+function alrIgnored(){var now=Date.now();return Array.from(alrState().values()).filter(function(e){return alrActive(e,now);}).sort(function(a,b){return b.at-a.at;});}
+function alrLabel(e){return e.mode==="change"?"Jusqu’à un changement de situation":"Jusqu’au "+new Date(e.until).toLocaleString("fr-CA",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});}
+function alrHtml(){var now=Date.now(),state=alrState(),alerts=(D.alr||[]).filter(function(a){return alrText(a);}),visible=alerts.map(function(a,i){return {a:a,i:i};}).filter(function(x){return !alrActive(state.get(alrKey(x.a)),now);});
+ var h=visible.map(function(x){var a=x.a;return '<div class="alert"><div class="alr-link" data-act="goto" data-to="'+esc(a["Cible"])+'"><span class="dot '+esc(a["Niveau"])+'"></span><span>'+esc(alrText(a))+'</span></div><button class="alr-menu" data-act="alrMenu" data-key="'+esc(alrKey(a))+'" aria-label="Ignorer cette action">⋯</button></div>';}).join("");
+ var n=alerts.length-visible.length;if(!h)h='<div class="alert"><span class="dot vert"></span><span class="g"><b>'+(n?"Aucune action prioritaire visible.":"Aucune action prioritaire.")+'</b></span></div>';
+ if(n)h+='<div class="sub" style="padding:8px 0"><button class="btn sec" data-act="alrList">'+n+' action'+(n>1?"s ignorées":" ignorée")+' · Gérer</button></div>';return h;
+}
+function alrMenu(key){if(!D||!(D.alr||[]).some(function(a){return alrKey(a)===key;}))return toast("Alerte modifiée. Actualise.");var p=alrParts(key);if(!p)return;openModal(sheetHead("Ignorer une action")+'<div class="card pad">'+esc(p[2])+'</div><div class="sp"></div>'+[["24h","Ignorer pendant 24 heures"],["7j","Ignorer pendant 7 jours"],["change","Ignorer jusqu’à un changement de situation"]].map(function(v){return '<button class="btn sec" data-act="alrSet" data-key="'+esc(key)+'" data-mode="'+v[0]+'">'+v[1]+'</button><div class="sp"></div>';}).join("")+'<div class="sub">L’action est masquée uniquement. Aucun montant ni calcul Excel n’est modifié.</div>');}
+function alrListHtml(){var items=alrIgnored();return '<div class="sub">'+esc(alrNote())+'</div><div class="sp"></div>'+ (items.length?items.map(function(e){var p=alrParts(e.key);return '<div class="kv"><span>'+esc(p[2])+'<br><span class="sub">'+esc(alrLabel(e))+'</span></span><button class="btn sec" style="width:auto" data-act="alrSet" data-mode="show" data-key="'+esc(e.key)+'">Réactiver</button></div>';}).join(""):'<div class="sub">Aucune action ignorée.</div>')+'<div class="sp"></div><button class="btn sec" data-act="alrSync">Synchroniser avec Excel</button>'+(alrStatus()==="error"?'<div class="sub">'+esc(alrSync.message)+'</div>':"");}
+function alrList(){openModal(sheetHead("Actions ignorées")+alrListHtml());}
+async function alrSet(key,mode){if(loading||saving)return toast("Actualisation en cours, réessaie.");if(!alrParts(key)||["24h","7j","change","show"].indexOf(mode)<0)return;if(mode!=="show"&&(!D||!(D.alr||[]).some(function(a){return alrKey(a)===key;})))return toast("Alerte modifiée. Actualise.");var fromList=mode==="show"&& !$("modal").classList.contains("hide");
+ saving=true;try{var x=alrStore();alrQueue(x,key,mode);alrSave(x);closeModal();render();await alrSyncNow(null,false);render();if(fromList)alrList();toast((mode==="show"?"Action réactivée":"Action ignorée")+(alrStatus()==="ok"?"":" · cet appareil"));}catch(e){say("Impossible d’enregistrer la préférence : "+e.message,"e");}finally{saving=false;}}
+async function alrManualSync(){if(loading||saving)return toast("Actualisation en cours, réessaie.");saving=true;var wasOpen=!$("modal").classList.contains("hide");try{await alrSyncNow(null,true);render();if(wasOpen)alrList();toast(alrNote());}catch(e){say(e.message,"e");}finally{saving=false;}}
+
 function rAccueil(){
 var K=D.K,h="";
 var dispo=K.disponible;
@@ -333,7 +404,7 @@ h+=kpi("Encaissements attendus",K.encaissements,"Dont sous 30 jours : "+money(K.
 h+='</div>';
 h+='<div class="grid2"><div>';
 h+='<h2>Actions prioritaires</h2><div class="card">';
-h+=D.alr.length?D.alr.map(function(a){return '<div class="alert" data-act="goto" data-to="'+esc(a["Cible"])+'"><span class="dot '+esc(a["Niveau"])+'"></span><span>'+esc(String(a["Texte"]).replace(/^•\s*/,""))+'</span></div>';}).join(""):'<div class="alert"><span class="dot vert"></span><span class="g"><b>Aucune action prioritaire.</b></span></div>';
+h+=alrHtml();
 h+='</div>';
 h+='<h2>Mes comptes <small>Total liquidités '+money(K.liquidites)+'</small></h2><div class="card">';
 var cp=D.vue.filter(function(v){return v["Groupe"]!=="Cartes de crédit";});
@@ -394,11 +465,24 @@ h+='<h2>Financements et autres dettes <small>'+money(ft,true)+'</small></h2>'+(f
 h+='<div class="sub" style="margin:10px 4px">Les soldes sont calculés à partir de ce que tu saisis ; ils ne sont pas synchronisés avec ta banque. Utilise « Vérifier le solde » dans la fiche d\'un compte pour les comparer.</div>';
 $("v-comptes").innerHTML=h;
 }
+function histDate(x){
+if(isNum(x)&&x>0&&x<73000)return x;
+if(typeof x!=="string")return null;var t=x.trim(),m;
+if(/^\d+(?:\.\d+)?$/.test(t)){var n=Number(t);return n>0&&n<73000?n:null;}
+if((m=/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(t)))return serial(m[1]+"-"+m[2]+"-"+m[3]);
+if((m=/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/.exec(t)))return serial(m[3]+"-"+m[2]+"-"+m[1]);
+return null;
+}
+function histAmount(x){if(isNum(x))return x;if(x==null||x==="")return 0;var n=num(x);return n==null?0:n;}
 async function loadHist(){
 if(HIST)return HIST;
-var r=await gfetch(WB("/worksheets('Historique')/range(address='A7:H1506')?$select=values"));
-HIST=r.values.filter(function(x){return isNum(x[0]);}).map(function(x){return {d:x[0],type:x[1],desc:x[2],cat:x[3],cpt:x[4],ent:x[5],sor:x[6],src:x[7]};});
-return HIST;
+var r=await gfetch(WB("/worksheets('Historique')/range(address='A7:H1506')?$select=values,valueTypes"));
+if(!r||!Array.isArray(r.values))throw new Error("Excel n’a renvoyé aucune plage Historique.");
+var errors=[];r.values.forEach(function(x,i){if(r.valueTypes&&r.valueTypes[i]&&r.valueTypes[i].indexOf("Error")>=0)errors.push(i+7);});
+var data=r.values.filter(function(x){return histDate(x[0])!==null;}).map(function(x){return {d:histDate(x[0]),type:x[1],desc:x[2],cat:x[3],cpt:x[4],ent:histAmount(x[5]),sor:histAmount(x[6]),src:x[7]};});
+if(errors.length)throw new Error("La feuille Historique contient des erreurs Excel (ligne(s) "+errors.slice(0,5).join(", ")+"). Vérifie notamment A7 et la formule de l’historique. Consulte Mes saisies en attendant.");
+if(!data.length&&r.values.some(function(x){return x.some(function(v){return v!==""&&v!=null;});}))throw new Error("Aucune date reconnue dans Historique!A7:H1506. Vérifie le format et la formule dans Excel.");
+HIST=data;return HIST;
 }
 function ficheCompte(name){
 var v=D.vue.filter(function(x){return x["Compte"]===name;})[0];if(!v)return;
@@ -427,7 +511,7 @@ $("fh-n").textContent=l.length+" au total"+(sh.length?" · "+sh.length+" depuis 
 $("fh").innerHTML=l.slice(0,40).map(histItem).join("")||'<div class="li">Aucune transaction.</div>';
 }).catch(function(e){$("fh").innerHTML='<div class="li">'+esc(e.message)+'</div>';});
 }
-function histItem(x){var ent=x.ent>0;return '<div class="hi"><div><b>'+esc(x.desc)+'</b><div class="d">'+fdate(x.d,true)+' · '+esc(x.type)+' · '+esc(x.cpt)+'</div></div><div class="'+(ent?"pos":"out")+'">'+(ent?"+"+money(x.ent,true):"−"+money(x.sor,true))+'</div></div>';}
+function histItem(x){var ent=x.ent>0;var k=HIST?HIST.indexOf(x):-1;return '<div class="hi" style="cursor:pointer" data-act="hxOpen" data-k="'+k+'" data-hx="'+esc(JSON.stringify(x))+'"><div><b>'+esc(x.desc)+'</b><div class="d">'+fdate(x.d,true)+' · '+esc(x.type)+' · '+esc(x.cpt)+'</div></div><div class="'+(ent?"pos":"out")+'">'+(ent?"+"+money(x.ent,true):"−"+money(x.sor,true))+'</div></div>';}
 async function ficheFin(g){
 var f=D.fin.filter(function(x){return x["Regroupement"]===g;})[0];if(!f)return;
 var h=sheetHead(g)+'<div class="card pad"><div style="font-size:32px;font-weight:800">'+money(f["Solde"],true)+'</div><div class="sub">Solde restant estimé · '+esc(f["Type"])+'</div>';
@@ -518,11 +602,12 @@ if(TAB==="ajouter"&&FKEY==="encaiss")rAjouter();
 }
 function val(id){var e=$("f-"+id);return e?e.value:"";}
 async function submit(){
+if(saving||loading){toast("Actualisation ou enregistrement en cours. Réessaie ensuite.");return;}
 var k=FKEY,b=$("f-go");
 var m=parseFloat(val("m"));var d=val("d");
 if(FORMS[k].f.some(function(f){return f[0]==="m";})&&!(m>0)){toast("Entre un montant.");return;}
 if(!d){toast("Choisis une date.");return;}
-b.disabled=true;b.textContent="Enregistrement…";
+saving=true;b.disabled=true;b.textContent="Enregistrement…";
 try{
 var r=null;
 if(k==="depense"){if(!val("cpt")){toast("Choisis un compte.");throw new Error("");}
@@ -536,15 +621,52 @@ r=await addRow("tblEncaissements","Date de réception",{"Date de réception":ser
 else if(k==="fisc"){r=await addRow("tblPaiementsGouv","Date du paiement",{"Date du paiement":serial(d),"Organisme":val("org"),"Type de paiement":val("typ"),"Année d'imposition":parseInt(val("an"))||new Date().getFullYear(),"Montant":m,"Référence / note":CURTOK+(val("note")?" "+val("note"):"")},{token:CURTOK,tokenH:"Référence / note"});}
 if(r&&r.dup&&!r.saved){say("Cette saisie existe déjà dans le classeur : elle n'a pas été ajoutée une deuxième fois.","w");}
 else{toast(r&&r.dup?"Déjà enregistré (nouvelle tentative ignorée).":"✔ Enregistré (ligne "+r.row+")");}
-CURTOK=tok();FPRE={};
+CURTOK=tok();FPRE={};HIST=null;SAISIES=null;saving=false;
+if(TAB==="ajouter"){var mm=$("f-m");if(mm)mm.value="";}
 await loadAll(true);
 }catch(e){if(e.message)say(e.message,"e");}
-var b2=$("f-go");if(b2){b2.disabled=false;b2.textContent="Enregistrer";}
-if(TAB==="ajouter"){var mm=$("f-m");if(mm)mm.value="";}
+saving=false;var b2=$("f-go");if(b2){b2.disabled=false;b2.textContent="Enregistrer";}
 }
+/* Edition des sources de l'historique : aucune ecriture dans Historique/Hist_calc. */
+var HM={
+ 'depense perso':{t:'tblDepensesPerso',key:['Date'],f:[['Date','d'],['Description','s'],['Catégorie','s'],['Montant','n'],['Compte|Compte utilisé','s']]},
+ 'virement':{t:'tblVirements',key:['Date'],f:[['Date','d'],['De (compte)|De|Compte source','s'],['Vers (compte)|Vers|Compte destination|Compte destinataire|Destinataire','s'],['Montant','n']]},
+ 'depense pro':{t:'tblDepenses',key:['Date de la dépense','Date'],f:[['Date de la dépense|Date','d'],['Date de paiement','d'],['Fournisseur','s'],['Description','s'],['Catégorie','s'],['Montant TTC','n'],['Part professionnelle','p'],['Compte|Compte utilisé','s'],['Fréquence','s']]},
+ 'impots et taxes':{t:'tblPaiementsGouv',key:['Date du paiement','Date'],f:[['Date du paiement|Date','d'],['Organisme','s'],['Type de paiement','s'],["Année d'imposition",'n'],['Montant','n'],['Référence / note','s']]},
+ 'revenu':{t:'tblEncaissements',key:['Date de réception','Date'],f:[['Date de réception|Date','d'],['Source','s'],['Référence facture ou paie','s']]},
+ 'recurrente perso':{t:'tblRecurrentesPerso',key:['Description','Dépense','Libellé','Nom','Première échéance'],series:true,f:[['Description|Dépense|Libellé|Nom','s'],['Catégorie','s'],['Compte','s'],['Montant','n'],['Fréquence','s'],['Première échéance','d'],['Fin (facultatif)','d']]},
+ 'paiement de dette':{t:'tblDettes',key:['Dette'],series:true,f:[['Dette','s'],['Compte de paiement','s'],['Paiement','n'],['Fréquence','s'],['Échéance de référence','d'],['Date de départ','d']]}
+};
+HM['reserves et taxes']=HM.revenu;HM['paiement de carte']=HM.virement;HM['paiement de carte de credit']=HM.virement;
+var HX=null,HXseq=0;
+function hxNorm(s){return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();}
+function hxCol(headers,alts){var l=Array.isArray(alts)?alts:alts.split('|');for(var k=0;k<l.length;k++){var i=headers.findIndex(function(h){return hxNorm(h)===hxNorm(l[k]);});if(i>=0)return i;}return -1;}
+function hxFormula(v){return typeof v==='string'&&/^\s*=/.test(v);}
+function hxFields(info,cfg){return cfg.f.map(function(f){return {i:hxCol(info.headers,f[0]),kind:f[1]};}).filter(function(f){return f.i>=0;});}
+function hxSame(a,b){return a===b||((a==null||a==='')&&(b==null||b===''));}
+function hxSnapshot(row,formulas){return row.map(function(v,i){return hxFormula(formulas[i])?['f',formulas[i]]:['v',v==null?'':v];});}
+function hxSameSnapshot(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+function hxRowUrl(info,row){var a=letter(info.c1)+row+':'+letter(info.c1+info.headers.length-1)+row;return WB("/worksheets('"+q(info.sheet)+"')/range(address='"+a+"')");}
+async function hxRead(cfg){delete TINFO[cfg.t];var info=await tinfo(cfg.t);var z=await gfetch(WB("/tables('"+cfg.t+"')/dataBodyRange?$select=values,formulas"));if(!z||!Array.isArray(z.values)||!Array.isArray(z.formulas)||z.values.length!==z.formulas.length||z.values.some(function(r,i){return !Array.isArray(z.formulas[i])||z.formulas[i].length!==r.length||r.length!==info.headers.length;}))throw new Error('Lecture des formules impossible : aucune modification autorisée.');return {info:info,values:z.values,formulas:z.formulas};}
+function hxDescribe(x){return '<b>'+esc(x.desc)+'</b><div class="sub">'+esc(x.type)+' · '+fdate(x.d,true)+' · '+esc(x.cpt)+' · '+money(Math.max(x.ent||0,x.sor||0),true)+'</div>';}
+function hxScore(x,r,fields){var score=0;fields.forEach(function(f){var v=r[f.i];if(f.kind==='d'&&histDate(v)===x.d)score+=8;if(f.kind==='n'&&typeof v==='number'&&Math.abs(v-Math.max(x.ent||0,x.sor||0))<0.005)score+=5;if(f.kind==='s'&&v!=null&&v!==''){if(hxNorm(v)===hxNorm(x.cpt))score+=3;if(hxNorm(v)===hxNorm(x.desc))score+=5;else if(hxNorm(v).length>=4&&hxNorm(x.desc).indexOf(hxNorm(v))>=0)score+=2;}});return score;}
+async function hxOpen(k,expected){if(saving||loading){toast('Actualisation en cours. Réessaie.');return;}var x=HIST&&HIST[k];if(!x||JSON.stringify(x)!==expected)return toast('Actualise l’historique.');var key=hxNorm(x.type);var cfg=Object.prototype.hasOwnProperty.call(HM,key)?HM[key]:null;if(!cfg){openModal(sheetHead('Transaction')+'<div class="card pad">'+hxDescribe(x)+'<p>Ce type de transaction n’a pas de source reconnue. Aucune écriture autorisée.</p></div>');return;}
+var seq=++HXseq, file=FILE;HX=null;openModal(sheetHead('Retrouver la source')+'<div class="card pad">'+hxDescribe(x)+'<p class="sub">Recherche dans '+esc(cfg.t)+'…</p></div>');
+try{var z=await hxRead(cfg);if(seq!==HXseq||file!==FILE||$('modal').classList.contains('hide'))return;var fields=hxFields(z.info,cfg),ki=hxCol(z.info.headers,cfg.key);if(ki<0||!fields.length)throw new Error('Colonnes sources non reconnues. Aucune écriture autorisée.');var rows=z.values.map(function(r,i){return {r:r,f:z.formulas[i],i:i,score:hxScore(x,r,fields)};}).filter(function(o){return o.r[ki]!==''&&o.r[ki]!=null&&o.r[ki]!==0;}).sort(function(a,b){return b.score-a.score||b.i-a.i;});HX={x:x,cfg:cfg,z:z,fields:fields,rows:rows,file:file,seq:seq};hxListView();}catch(e){if(seq===HXseq&&!$('modal').classList.contains('hide'))openModal(sheetHead('Source indisponible')+'<div class="msg w">'+esc(e.message)+'</div>');}}
+function hxListView(){var h=HX;if(!h)return;openModal(sheetHead('Choisir la ligne source')+'<div class="card pad">'+hxDescribe(h.x)+'<div class="sub" style="margin-top:8px">'+esc(h.cfg.t)+' — les correspondances sont des suggestions, vérifie la ligne avant de la choisir.</div>'+(h.cfg.series?'<div class="msg w">Cette source est un échéancier : modifier la ligne peut changer plusieurs transactions, passées et futures.</div>':'')+'<label for="hx-q">Chercher dans les lignes Excel</label><input id="hx-q" placeholder="Montant, description, référence…"><div id="hx-list"></div></div>');$('hx-q').addEventListener('input',hxListRows);hxListRows();}
+function hxListRows(){var h=HX,el=$('hx-list');if(!h||!el)return;var q0=hxNorm($('hx-q').value),rows=h.rows.filter(function(o){return !q0||hxNorm(o.r.join(' ')).indexOf(q0)>=0;});el.innerHTML=rows.slice(0,100).map(function(o){var summary=h.fields.map(function(f){var v=o.r[f.i];if(v==null||v==='')return '';if(f.kind==='d'&&histDate(v)!==null)v=fdate(histDate(v),true);return '<span class="sub">'+esc(h.z.info.headers[f.i])+': '+esc(v)+'</span>';}).filter(Boolean).join(' · ');return '<div class="li" data-act="hxPick" data-k="'+o.i+'"><div class="t"><b>Ligne Excel '+(h.z.info.hr+1+o.i)+'</b><div>'+summary+'</div></div><div>›</div></div>';}).join('')||'<div class="sub">Aucune ligne trouvée.</div>';if(rows.length>100)el.innerHTML+='<p class="sub">100 lignes affichées. Affine la recherche.</p>';}
+function hxPick(i){var h=HX;if(!h||saving)return;var o=h.rows.find(function(a){return a.i===i;});if(!o)return;h.selected=o;var fields=h.fields.filter(function(f){return !hxFormula(o.f[f.i]);});h.editable=fields;var html=sheetHead('Modifier la source Excel')+'<div class="card pad">'+hxDescribe(h.x)+'<p class="sub">'+esc(h.cfg.t)+' · ligne '+(h.z.info.hr+1+i)+'</p>'+(h.cfg.series?'<div class="msg w">Modification de l’échéancier complet, pas uniquement de cette occurrence.</div>':'')+(h.cfg===HM.revenu?'<div class="msg i">Le montant du revenu et les réserves restent calculés depuis les sources de facturation ou de paie.</div>':'');
+fields.forEach(function(f){var v=o.r[f.i],id='hx-f'+f.i,kind=f.kind;if(kind==='d')v=histDate(v)===null?'':sd(histDate(v)).toISOString().slice(0,10);if(kind==='p'&&isNum(v))v=v*100;html+='<label for="'+id+'">'+esc(h.z.info.headers[f.i])+(kind==='p'?' (%)':'')+'</label><input id="'+id+'" type="'+(kind==='d'?'date':kind==='s'?'text':'number')+'" '+(kind==='n'||kind==='p'?'step="any" inputmode="decimal"':'')+' value="'+esc(v)+'">';});
+html+=fields.length?'<div class="sp"></div><button class="btn" data-act="hxSave" id="hx-save">Vérifier et enregistrer</button>':'<p>Aucun champ de saisie reconnu.</p>';html+='<div class="sp"></div><button class="btn sec" data-act="hxBack">Revenir aux lignes sources</button><div class="sub" id="hx-status"></div></div>';openModal(html);}
+function hxChanges(h){var changes=[];h.editable.forEach(function(f){var raw=$('hx-f'+f.i).value,old=h.selected.r[f.i],v=raw;if(f.kind==='d'){var d=histDate(old);if(raw===''&&old!==''&&old!=null&&d===null)throw new Error('Date source non reconnue : '+h.z.info.headers[f.i]);if(raw!==''&&d!==null&&serial(raw)===d)return;v=raw===''?'':serial(raw);if(v!==''&&!isNum(v))throw new Error('Date invalide.');}else if(f.kind==='n'||f.kind==='p'){if(raw==='')v='';else{v=Number(raw);if(!Number.isFinite(v)||v<0||(f.kind==='p'&&v>100))throw new Error('Montant ou pourcentage invalide.');if(f.kind==='p')v/=100;}}else if(/^\s*[=+@-]/.test(raw)&&raw!==String(old==null?'':old))throw new Error('Texte commençant par un caractère de formule non autorisé.');if(!hxSame(old,v))changes.push({i:f.i,v:v,old:old==null?'':old});});return changes;}
+async function hxSave(){if(saving||loading||!HX||!HX.selected)return;var h=HX;if(h.file!==FILE)return toast('Le fichier a changé.');var changes;try{changes=hxChanges(h);}catch(e){return toast(e.message);}if(!changes.length)return toast('Aucune modification.');if(changes.some(function(c){var field=h.editable.find(function(f){return f.i===c.i;});return field&&field.kind==='n'&&c.v===''&&h.z.info.headers[c.i]!=="Année d'imposition";}))return toast('Un montant ne peut pas être vide.');var key=hxCol(h.z.info.headers,h.cfg.key);if(changes.some(function(c){return c.i===key&&c.v==='';}))return toast('Le champ principal ne peut pas être vide.');var d=hxCol(h.z.info.headers,['De (compte)','De','Compte source']),a=hxCol(h.z.info.headers,['Vers (compte)','Vers','Compte destination','Compte destinataire','Destinataire']);function after(i){var c=changes.find(function(c){return c.i===i;});return c?c.v:h.selected.r[i];}if(h.cfg===HM.virement&&d>=0&&a>=0&&(!after(d)||!after(a)||after(d)===after(a)))return toast('Choisis deux comptes différents.');if(!confirm('Confirmer la modification dans '+h.cfg.t+' ?\n'+changes.map(function(c){return h.z.info.headers[c.i]+': '+c.old+' → '+c.v;}).join('\n')+(h.cfg.series?'\nCette modification peut affecter plusieurs échéances.':'')))return;
+saving=true;var b=$('hx-save');if(b)b.disabled=true;var status=$('hx-status');if(status)status.textContent='Vérification de la ligne Excel…';var wrote=false;
+try{var z=await hxRead(h.cfg);if(FILE!==h.file||JSON.stringify(z.info.headers)!==JSON.stringify(h.z.info.headers))throw new Error('Structure du tableau modifiée. Recommence la sélection.');var snap=hxSnapshot(h.selected.r,h.selected.f),matches=[];z.values.forEach(function(r,i){if(hxSameSnapshot(snap,hxSnapshot(r,z.formulas[i])))matches.push(i);});if(matches.length!==1)throw new Error('Ligne changée, supprimée ou en double. Aucune écriture : actualise et vérifie Excel.');var i=matches[0],row=z.info.hr+1+i,vals=z.info.headers.map(function(){return null;});changes.forEach(function(c){if(hxFormula(z.formulas[i][c.i]))throw new Error('Cellule calculée : écriture bloquée.');vals[c.i]=c.v;});var url=hxRowUrl(z.info,row);wrote=true;await gfetch(url,{method:'PATCH',body:{values:[vals]}});var check=await gfetch(url+'?$select=values,formulas');if(!check.values||!check.values[0]||!check.formulas||!check.formulas[0]||!changes.every(function(c){return hxSame(check.values[0][c.i],c.v)&&!hxFormula(check.formulas[0][c.i]);})||z.formulas[i].some(function(f,j){return hxFormula(f)&&f!==check.formulas[0][j];}))throw new Error('Écriture non confirmée. Vérifie la ligne Excel avant toute nouvelle tentative.');try{log('Modification '+h.cfg.t+' ligne '+row+' : '+changes.map(function(c){return z.info.headers[c.i]+' ['+c.old+' → '+c.v+']';}).join(' ; '));}catch(e){}HX=null;closeModal();toast('Modification vérifiée dans Excel.');HIST=null;SAISIES=null;saving=false;await loadAll(true);}
+catch(e){if(status)status.textContent=(wrote?'Vérifie Excel avant de réessayer. ':'')+e.message;toast(e.message);}finally{saving=false;if(b)b.disabled=false;}}
+
 var HF={q:"",cpt:"",cat:"",type:"",du:"",au:"",min:"",mode:"all",max:60};
 async function rHisto(){
-var h='<h2 style="margin-top:6px">Historique</h2><div class="chips"><button data-act="hmode" data-k="all" class="'+(HF.mode==="all"?"on":"")+'">Toutes les transactions</button><button data-act="hmode" data-k="mine" class="'+(HF.mode==="mine"?"on":"")+'">Mes saisies (modifiables)</button></div>';
+var h='<h2 style="margin-top:6px">Historique</h2><div class="chips"><button data-act="hmode" data-k="all" class="'+(HF.mode==="all"?"on":"")+'">Toutes les transactions · modifier</button><button data-act="hmode" data-k="mine" class="'+(HF.mode==="mine"?"on":"")+'">Mes saisies (modifiables)</button></div>';
 if(HF.mode==="all"){
 h+='<div class="card pad"><input id="h-q" placeholder="Rechercher" value="'+esc(HF.q)+'"><div class="fl"><div><label for="h-c">Compte</label><select id="h-c"><option value="">Tous</option>'+cptList(false).map(function(x){return '<option'+(x===HF.cpt?" selected":"")+'>'+esc(x)+'</option>';}).join("")+'</select></div><div><label for="h-t">Type</label><select id="h-t"><option value="">Tous</option>'+["Revenu","Réserves et taxes","Dépense perso","Récurrente perso","Paiement de dette","Dépense pro","Virement","Impôts et taxes"].map(function(x){return '<option'+(x===HF.type?" selected":"")+'>'+x+'</option>';}).join("")+'</select></div><div><label for="h-d">Du</label><input id="h-d" type="date" value="'+HF.du+'"></div><div><label for="h-a">Au</label><input id="h-a" type="date" value="'+HF.au+'"></div><div><label for="h-k">Catégorie</label><select id="h-k"><option value="">Toutes</option>'+D.bud.map(function(b){return '<option'+(b["Catégorie"]===HF.cat?" selected":"")+'>'+esc(b["Catégorie"])+'</option>';}).join("")+'</select></div><div><label for="h-m">Montant min. ($)</label><input id="h-m" type="number" inputmode="decimal" value="'+HF.min+'"></div></div></div>';
 h+='<div class="card" id="hl" style="margin-top:10px"><div class="li">Chargement…</div></div><div style="margin-top:10px"><button class="btn sec" data-act="hmore">Voir plus</button></div>';
@@ -571,8 +693,8 @@ async function loadSaisies(){
 var a=await tbody("tblDepensesPerso"),b=await tbody("tblVirements");
 var ia=await tinfo("tblDepensesPerso"),ib=await tinfo("tblVirements");
 SAISIES=[];
-objs(a).forEach(function(o,i){if(isNum(o["Date"])||o["Montant"]!=="")SAISIES.push({t:"tblDepensesPerso",i:i,row:ia.hr+1+i,o:o,kind:"Dépense"});});
-objs(b).forEach(function(o,i){if(isNum(o["Date"])||o["Montant"]!=="")SAISIES.push({t:"tblVirements",i:i,row:ib.hr+1+i,o:o,kind:"Virement"});});
+objs(a).forEach(function(o,i){if(o["Compte"]==null)o["Compte"]=o["Compte utilisé"];if(histDate(o["Date"])!==null||(o["Montant"]!==""&&o["Montant"]!=null))SAISIES.push({t:"tblDepensesPerso",i:i,row:ia.hr+1+i,o:o,kind:"Dépense"});});
+objs(b).forEach(function(o,i){if(o["De (compte)"]==null)o["De (compte)"]=o["De"]||o["Compte source"];if(o["Vers (compte)"]==null)o["Vers (compte)"]=o["Vers"]||o["Compte destination"]||o["Destinataire"];if(histDate(o["Date"])!==null||(o["Montant"]!==""&&o["Montant"]!=null))SAISIES.push({t:"tblVirements",i:i,row:ib.hr+1+i,o:o,kind:"Virement"});});
 SAISIES.sort(function(x,y){return (y.o["Date"]||0)-(x.o["Date"]||0);});
 }
 function mesSaisies(){
@@ -636,6 +758,7 @@ var j=JSON.parse(LS.getItem("journal")||"[]");
 if(!Array.isArray(j))throw new Error("Journal invalide");
 return j.filter(function(x){return x&&typeof x==="object";}).slice(0,25).map(function(x){return '<div class="kv" style="font-size:12px"><span>'+esc(x.a)+'</span><span class="sub">'+esc(new Date(x.t).toLocaleString("fr-CA",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}))+'</span></div>';}).join("")||'<div class="sub">Aucune modification faite depuis cet appareil.</div>';
 });
+h+=plusSection("🔕 Actions ignorées",alrListHtml);
 h+=plusSettings();
 $("v-plus").innerHTML=h;
 }
@@ -681,11 +804,19 @@ case "releve":formReleve(g("c"));break;
 case "saveReleve":saveReleve(g("c"));break;
 case "rembourser":closeModal();FKEY="carte";FPRE={vers:g("c")};goTab("ajouter");break;
 case "virerDe":closeModal();FKEY="virement";FPRE={de:g("c")};goTab("ajouter");break;
+case "alrMenu":alrMenu(g("key"));break;
+case "alrSet":alrSet(g("key"),g("mode"));break;
+case "alrList":alrList();break;
+case "alrSync":alrManualSync();break;
 case "goto":var to=g("to");if(to==="comptes")goTab("comptes");else if(to==="professionnel"||to==="personnel")goTab("plus");else goTab("accueil");break;
-case "form":FKEY=g("k");FPRE={};CURTOK=tok();rAjouter();break;
+case "form":if(saving)break;FKEY=g("k");FPRE={};CURTOK=tok();rAjouter();break;
 case "submit":submit();break;
 case "hmode":HF.mode=g("k");rHisto();break;
-case "hmore":HF.max+=60;hList();break;
+case "hmore":if(HF.mode==="all"&&HIST){HF.max+=60;hList();}break;
+case "hxOpen":hxOpen(+g("k"),g("hx"));break;
+case "hxPick":hxPick(+g("k"));break;
+case "hxBack":hxListView();break;
+case "hxSave":hxSave();break;
 case "editS":editS(+g("k"));break;
 case "saveS":saveS(+g("k"));break;
 case "delS":delS(+g("k"));break;
@@ -696,7 +827,8 @@ case "reset":if(confirm("Effacer tous les réglages de cet appareil ?")){LS.clea
 }
 });
 $("modal").addEventListener("click",function(e){if(e.target===$("modal"))closeModal();});
-document.addEventListener("visibilitychange",function(){if(!document.hidden&&FILE&&pca&&D)loadAll(true);});
+setInterval(function(){if(!document.hidden&&!loading&&!saving&&D&&TAB==="accueil"&&$("modal").classList.contains("hide"))rAccueil();},60000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden&&FILE&&pca&&D&&!saving)loadAll(true);});
 (function(){try{var c=document.createElement("canvas");c.width=c.height=180;var x=c.getContext("2d");x.fillStyle="#16325c";x.fillRect(0,0,180,180);x.fillStyle="#fff";x.font="bold 110px -apple-system,sans-serif";x.textAlign="center";x.textBaseline="middle";x.fillText("$",90,98);
 var l=document.createElement("link");l.rel="apple-touch-icon";l.href=c.toDataURL("image/png");document.head.appendChild(l);}catch(e){}})();
 if(!LS.getItem("clientId")){showSetup(false);}
