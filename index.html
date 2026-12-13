@@ -23,6 +23,8 @@ main{padding:12px;max-width:1100px;margin:0 auto}
 .btn{background:var(--navy);color:#fff;border:0;border-radius:12px;padding:13px 16px;font-weight:600;width:100%;cursor:pointer}
 .btn.sec{background:#e4e9f2;color:var(--navy)}
 .btn.bad{background:#fde8e8;color:var(--bad)}
+.btn.ok{background:var(--ok)}
+.pay{display:flex;align-items:center;gap:8px;padding:11px 0;border-bottom:1px solid var(--line);font-size:13.5px}.pay .t{flex:1;min-width:0}.pay .t b{display:block}.pay .dot{margin-top:0}.pay .t span{font-size:12px;color:var(--mut)}
 .btn.mini{width:auto;padding:7px 12px;font-size:13px}
 .btn:disabled{opacity:.55}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -148,7 +150,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.1.1";
+var VERSION="2.1.2";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",loading=false,saving=false;
@@ -286,10 +288,10 @@ await patchRow(info,row,vals);
 log("Ajout dans "+t+" (ligne "+row+")");
 return {row:row,idx:i};
 }
-var NAMES=[["kpi","names/app_KPI/range?$select=values"],["vue","names/app_Vue/range?$select=values"],["fin","names/app_Financements/range?$select=values"],["evt","names/app_Evenements/range?$select=values"],["alr","names/app_Alertes/range?$select=values"],["cmp","names/app_Compo/range?$select=values"],["bud","tables('tblBudgetPerso')/range?$select=values"],["pat","names/app_Patrimoine/range?$select=text"],["prj","names/app_ProjectionMois/range?$select=text"],["ann","names/app_PersoMonAnnee/range?$select=text"],["pro","names/app_Cartes/range?$select=text"],["ann2","names/app_MonAnnee/range?$select=text"]];
+var NAMES=[["kpi","names/app_KPI/range?$select=values"],["vue","names/app_Vue/range?$select=values"],["fin","names/app_Financements/range?$select=values"],["evt","names/app_Evenements/range?$select=values"],["alr","names/app_Alertes/range?$select=values"],["pay","names/app_APayer/range?$select=values"],["cmp","names/app_Compo/range?$select=values"],["bud","tables('tblBudgetPerso')/range?$select=values"],["pat","names/app_Patrimoine/range?$select=text"],["prj","names/app_ProjectionMois/range?$select=text"],["ann","names/app_PersoMonAnnee/range?$select=text"],["pro","names/app_Cartes/range?$select=text"],["ann2","names/app_MonAnnee/range?$select=text"]];
 async function loadAll(force){
 if(loading||saving)return;loading=true;$("bref").textContent="…";
-var cached=LS.getItem("cache2");
+var cached=LS.getItem("cache212");
 if(!force&&cached&&!D){try{var c=JSON.parse(cached);D=parse(c.raw);$("maj").textContent="données de "+new Date(c.t).toLocaleTimeString("fr-CA",{hour:"2-digit",minute:"2-digit"});render();}catch(e){}}
 if(!D)say("Excel se réveille, un instant…");
 try{
@@ -297,10 +299,10 @@ if(!sessionId)await openSession();
 var out=await batch(NAMES.map(function(n){return {url:WB("/"+n[1])};}));
 var raw={},fails=[];
 out.forEach(function(o,i){if(o.ok)raw[NAMES[i][0]]=o.body;else fails.push(NAMES[i][0]);});
-if(fails.length>=6)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
+if(fails.length>=7)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
 D=parse(raw);D._fails=fails;
-try{await alrSyncNow(fails.indexOf("alr")<0&&alrFreshAlerts(raw.alr)?D.alr:null,false);}catch(e){console.warn("Préférences alertes",e);}
-try{LS.setItem("cache2",JSON.stringify({t:Date.now(),raw:raw}));}catch(e){}
+try{alrRefresh(raw,D);}catch(e){console.warn("Préférences alertes",e);}
+try{LS.setItem("cache212",JSON.stringify({t:Date.now(),raw:raw}));}catch(e){}
 $("maj").textContent="à jour "+new Date().toLocaleTimeString("fr-CA",{hour:"2-digit",minute:"2-digit"});
 say(fails.length?"Certaines données n'ont pas pu être lues : "+fails.join(", ")+".":"",fails.length?"w":"");
 HIST=null;SAISIES=null;
@@ -313,7 +315,9 @@ var d={};var K={};(raw.kpi?objs(raw.kpi.values):[]).forEach(function(o){K[o["Cl�
 d.vue=(raw.vue?objs(raw.vue.values):[]).filter(function(o){return o["Compte"]!=="";});
 d.fin=(raw.fin?objs(raw.fin.values):[]).filter(function(o){return o["Regroupement"]!==""&&o["Regroupement"]!=null;});
 d.evt=(raw.evt?objs(raw.evt.values):[]).filter(function(o){return isNum(o["Date"]);});
-d.alr=(raw.alr?objs(raw.alr.values):[]).filter(function(o){return o["Texte"]!=="";});
+d.alr=(raw.alr?objs(raw.alr.values):[]).filter(function(o){return alrText(o)!=="";});
+d.payOK=payValid(raw.pay);
+d.pay=d.payOK?objs(raw.pay.values).filter(function(o){return String(o["Dette"]||"").trim()&&isNum(o["Échéance"])&&o["Échéance"]>0&&isNum(o["Montant"])&&o["Montant"]>0;}):[];
 d.cmp={};(raw.cmp?objs(raw.cmp.values):[]).forEach(function(o){if(o["Indicateur"]==="")return;(d.cmp[o["Indicateur"]]=d.cmp[o["Indicateur"]]||[]).push(o);});
 d.bud=(raw.bud?objs(raw.bud.values):[]).filter(function(o){return o["Catégorie"]!=="";});
 d.t={pat:raw.pat&&raw.pat.text,prj:raw.prj&&raw.prj.text,ann:raw.ann&&raw.ann.text,pro:raw.pro&&raw.pro.text,ann2:raw.ann2&&raw.ann2.text};
@@ -337,60 +341,52 @@ function closeModal(){HXseq++;$("modal").classList.add("hide");document.body.sty
 function sheetHead(t){return '<div class="grab"><b>'+esc(t)+'</b><button class="ibtn" style="background:#dfe5ef;color:#16325c" data-act="closeModal">✕</button></div>';}
 var ICONS={"Compte chèques":"🏦","Compte pro":"💼","Épargne":"💰","Comptant":"💵","Carte de crédit":"💳"};
 // Alertes : preferences uniquement, jamais de modification de app_Alertes.
-var ALR_TABLE="tblAlertesIgnorees", ALR_HEADERS=["ID","Cle","Mode","Jusquau","Horodatage"], alrSync={scope:"",status:"unknown",message:""};
 function alrScope(){return "alertesIgnorees:v1:"+JSON.stringify([account&&(account.homeAccountId||account.username)||"",FILE||""]);}
-function alrStore(){try{var x=JSON.parse(LS.getItem(alrScope())||"{}");return {events:Array.isArray(x.events)?x.events.filter(alrValid):[],pending:Array.isArray(x.pending)?x.pending.filter(alrValid):[]};}catch(e){return {events:[],pending:[]};}}
-function alrSave(x){LS.setItem(alrScope(),JSON.stringify(x));}
+function alrParts(k){try{var x=JSON.parse(k);return Array.isArray(x)&&x.length===3&&x.every(function(v){return typeof v==="string";})?x:null;}catch(e){return null;}}
+function alrValid(e){return !!(e&&alrParts(e.key)&&["24h","7j","change","show"].indexOf(e.mode)>=0&&Number.isFinite(e.until)&&Number.isFinite(e.at));}
+function alrStore(){try{var x=JSON.parse(LS.getItem(alrScope())||"{}");return {events:Array.isArray(x.events)?x.events.filter(alrValid):[]};}catch(e){return {events:[]};}}
+function alrLatest(events){var a=new Map();events.forEach(function(e){var p=a.get(e.key);if(!p||e.at>=p.at)a.set(e.key,e);});return a;}
+function alrSave(x){LS.setItem(alrScope(),JSON.stringify({events:Array.from(alrLatest(x.events).values())}));}
 function alrText(a){return String(a["Texte"]==null?"":a["Texte"]).replace(/^\s*•\s*/,"").trim();}
 function alrKey(a){return JSON.stringify([String(a["Niveau"]||"").trim(),String(a["Cible"]||"").trim(),alrText(a)]);}
-function alrParts(k){try{var x=JSON.parse(k);return Array.isArray(x)&&x.length===3&&x.every(function(v){return typeof v==="string";})?x:null;}catch(e){return null;}}
-function alrValid(e){return !!(e&&typeof e.id==="string"&&e.id&&alrParts(e.key)&&["24h","7j","change","show"].indexOf(e.mode)>=0&&Number.isFinite(e.until)&&Number.isFinite(e.at)&&e.at>0);}
-function alrLatest(events){var m=new Map();events.filter(alrValid).forEach(function(e){var prev=m.get(e.key);if(!prev||e.at>prev.at||(e.at===prev.at&&e.id>prev.id))m.set(e.key,e);});return m;}
 function alrActive(e,now){return !!e&&(e.mode==="change"||((e.mode==="24h"||e.mode==="7j")&&e.until>now));}
-function alrEvent(key,mode,events){var now=Date.now(),prev=alrLatest(events).get(key);return {id:tok(),key:key,mode:mode,until:mode==="24h"?now+86400000:mode==="7j"?now+604800000:0,at:Math.max(now,prev?prev.at+1:0)};}
-function alrQueue(x,key,mode){var e=alrEvent(key,mode,x.events);x.events.push(e);x.pending.push(e);return e;}
-function alrState(){var x=alrStore();return alrLatest(x.events);}
-function alrStatus(){return alrSync.scope===alrScope()?alrSync.status:"unknown";}
-function alrNote(){var st=alrStatus(),n=alrStore().pending.length;return st==="ok"&&!n?"Préférences synchronisées avec Excel.":st==="missing"?"Préférences sur cet appareil. Crée tblAlertesIgnorees dans Excel pour les synchroniser.":st==="error"?"Synchronisation indisponible. Les préférences restent sur cet appareil ("+n+" en attente).":n?"Préférences sur cet appareil ("+n+" en attente).":"Préférences sur cet appareil ; synchronisation Excel facultative.";}
-function alrFreshAlerts(raw){return raw&&Array.isArray(raw.values)&&raw.values.length>0&&["Niveau","Texte","Cible"].every(function(h){return raw.values[0].indexOf(h)>=0;})&&raw.values.every(function(r){return !r.some(function(v){return typeof v==="string"&&/^#(?:REF!|VALUE!|VALEUR!|CALC!|SPILL!|PROPAGATION!|N\/A|DIV\/0!|NAME\?|NOM\?|NUM!|NULL!|CONNECT!|BUSY!)/i.test(v);});});}
-function alrResetChanged(x,alerts){var present=new Set(alerts.map(alrKey));alrLatest(x.events).forEach(function(e,k){if(e.mode==="change"&&!present.has(k))alrQueue(x,k,"show");});}
-async function alrSyncNow(alerts,force){
- if(!FILE||!account)return;
- var scope=alrScope(),x=alrStore();if(alrSync.scope!==scope)alrSync={scope:scope,status:"unknown",message:""};
- try{
-  if(alrSync.status!=="missing"||force){
-   var r=await gfetch(WB("/tables('"+ALR_TABLE+"')/range?$select=values"));if(scope!==alrScope())return;
-   if(!r||!Array.isArray(r.values)||!r.values.length||ALR_HEADERS.some(function(h,i){return r.values[0][i]!==h;})||r.values[0].length!==ALR_HEADERS.length)throw new Error("En-têtes invalides dans "+ALR_TABLE+".");
-   x=alrStore();var remote=r.values.slice(1).map(function(v){return {id:v[0],key:v[1],mode:v[2],until:Number(v[3]),at:Number(v[4])};}).filter(alrValid);
-   var seen=new Set(remote.map(function(e){return e.id;}));var all=new Map();x.events.concat(remote).forEach(function(e){all.set(e.id,e);});x.events=Array.from(all.values());x.pending=x.pending.filter(function(e){return !seen.has(e.id);});
-   if(alerts)alrResetChanged(x,alerts);alrSave(x);
-   if(x.pending.length){
-    var pending=x.pending.slice(); // Un ajout identique peut être rejoué ; l'ID dédoublonne le journal.
-    await gfetch(WB("/tables('"+ALR_TABLE+"')/rows/add"),{method:"POST",body:{values:pending.map(function(e){return [e.id,e.key,e.mode,e.until,e.at];})}});
-    if(scope!==alrScope())return;
-    var check=await gfetch(WB("/tables('"+ALR_TABLE+"')/range?$select=values"));if(scope!==alrScope())return;
-    var ids=new Set((check.values||[]).slice(1).map(function(v){return v[0];}));x=alrStore();x.pending=x.pending.filter(function(e){return !ids.has(e.id);});alrSave(x);
-    if(x.pending.length)throw new Error("Certaines préférences n'ont pas été confirmées dans Excel.");
-   }
-   alrSync.status="ok";return;
-  }
- }catch(e){if(scope!==alrScope())return;alrSync.status=/Élément introuvable dans le classeur/.test(e.message)?"missing":"error";alrSync.message=e.message;}
- if(scope===alrScope()&&alerts){x=alrStore();alrResetChanged(x,alerts);alrSave(x);}
-}
-function alrIgnored(){var now=Date.now();return Array.from(alrState().values()).filter(function(e){return alrActive(e,now);}).sort(function(a,b){return b.at-a.at;});}
+function alrQueue(x,key,mode){var now=Date.now(),prev=alrLatest(x.events).get(key);x.events.push({id:tok(),key:key,mode:mode,until:mode==="24h"?now+86400000:mode==="7j"?now+604800000:0,at:Math.max(now,prev?prev.at+1:0)});}
+function alrState(){return alrLatest(alrStore().events);}
+function excelRangeValid(raw,headers){return !!(raw&&Array.isArray(raw.values)&&raw.values.length&&Array.isArray(raw.values[0])&&headers.every(function(h){return raw.values[0].indexOf(h)>=0;})&&raw.values.every(function(r){return Array.isArray(r)&&!r.some(function(v){return typeof v==="string"&&/^#(?:REF!|VALUE!|VALEUR!|CALC!|SPILL!|PROPAGATION!|N\/A|DIV\/0!|NAME\?|NOM\?|NUM!|NULL!|CONNECT!|BUSY!)/i.test(v);});}));}
+function payValid(raw){if(!excelRangeValid(raw,["Dette","Échéance","Montant","Compte","Jours","Niveau"]))return false;return objs(raw.values).every(function(o){return !String(o["Dette"]||"").trim()||(isNum(o["Échéance"])&&o["Échéance"]>0&&isNum(o["Montant"])&&o["Montant"]>0&&isNum(o["Jours"]));});}
+function payKey(p){return JSON.stringify(["dette",JSON.stringify([p["Dette"],p["Échéance"],p["Montant"],p["Compte"]||""]), "À payer : "+p["Dette"]+" — "+money(p["Montant"],true)+" · "+fdate(p["Échéance"],true)]);}
+function alrRegular(d){return (d.alr||[]).filter(function(a){var t=alrText(a);return !(d.payOK&&d.pay.length&&(/À PAYER maintenant/i.test(t)||/paiement\(s\) perso dans les 7/i.test(t)));});}
+function alrItems(d){return alrRegular(d).map(function(a){return {key:alrKey(a),a:a};}).concat((d.pay||[]).map(function(p){return {key:payKey(p),p:p};}));}
+function alrRefresh(raw,d){var aok=excelRangeValid(raw.alr,["Niveau","Texte","Cible"]),pok=d.payOK,x=alrStore(),present=new Set((d.alr||[]).map(alrKey).concat(d.pay.map(payKey)));alrLatest(x.events).forEach(function(e,k){var p=alrParts(k);if(e.mode==="change"&&(p[0]==="dette"?pok:aok)&&!present.has(k))alrQueue(x,k,"show");});alrSave(x);}
+function alrIgnored(){return Array.from(alrState().values()).filter(function(e){return alrActive(e,Date.now());}).sort(function(a,b){return b.at-a.at;});}
 function alrLabel(e){return e.mode==="change"?"Jusqu’à un changement de situation":"Jusqu’au "+new Date(e.until).toLocaleString("fr-CA",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});}
-function alrHtml(){var now=Date.now(),state=alrState(),alerts=(D.alr||[]).filter(function(a){return alrText(a);}),visible=alerts.map(function(a,i){return {a:a,i:i};}).filter(function(x){return !alrActive(state.get(alrKey(x.a)),now);});
- var h=visible.map(function(x){var a=x.a;return '<div class="alert"><div class="alr-link" data-act="goto" data-to="'+esc(a["Cible"])+'"><span class="dot '+esc(a["Niveau"])+'"></span><span>'+esc(alrText(a))+'</span></div><button class="alr-menu" data-act="alrMenu" data-key="'+esc(alrKey(a))+'" aria-label="Ignorer cette action">⋯</button></div>';}).join("");
- var n=alerts.length-visible.length;if(!h)h='<div class="alert"><span class="dot vert"></span><span class="g"><b>'+(n?"Aucune action prioritaire visible.":"Aucune action prioritaire.")+'</b></span></div>';
- if(n)h+='<div class="sub" style="padding:8px 0"><button class="btn sec" data-act="alrList">'+n+' action'+(n>1?"s ignorées":" ignorée")+' · Gérer</button></div>';return h;
-}
-function alrMenu(key){if(!D||!(D.alr||[]).some(function(a){return alrKey(a)===key;}))return toast("Alerte modifiée. Actualise.");var p=alrParts(key);if(!p)return;openModal(sheetHead("Ignorer une action")+'<div class="card pad">'+esc(p[2])+'</div><div class="sp"></div>'+[["24h","Ignorer pendant 24 heures"],["7j","Ignorer pendant 7 jours"],["change","Ignorer jusqu’à un changement de situation"]].map(function(v){return '<button class="btn sec" data-act="alrSet" data-key="'+esc(key)+'" data-mode="'+v[0]+'">'+v[1]+'</button><div class="sp"></div>';}).join("")+'<div class="sub">L’action est masquée uniquement. Aucun montant ni calcul Excel n’est modifié.</div>');}
-function alrListHtml(){var items=alrIgnored();return '<div class="sub">'+esc(alrNote())+'</div><div class="sp"></div>'+ (items.length?items.map(function(e){var p=alrParts(e.key);return '<div class="kv"><span>'+esc(p[2])+'<br><span class="sub">'+esc(alrLabel(e))+'</span></span><button class="btn sec" style="width:auto" data-act="alrSet" data-mode="show" data-key="'+esc(e.key)+'">Réactiver</button></div>';}).join(""):'<div class="sub">Aucune action ignorée.</div>')+'<div class="sp"></div><button class="btn sec" data-act="alrSync">Synchroniser avec Excel</button>'+(alrStatus()==="error"?'<div class="sub">'+esc(alrSync.message)+'</div>':"");}
+function alrHtml(){var state=alrState(),items=alrItems(D),visible=items.filter(function(x){return !alrActive(state.get(x.key),Date.now());});
+ var h=visible.map(function(x){var menu='<button class="alr-menu" data-act="alrMenu" data-key="'+esc(x.key)+'" aria-label="Ignorer cette action">⋯</button>';
+ if(x.p){var p=x.p,j=p["Jours"],when=j<0?"en retard de "+(-j)+" j":j===0?"aujourd’hui":"dans "+j+" j";return '<div class="pay"><span class="dot '+(j<0?"rouge":"orange")+'"></span><div class="t"><b>À payer : '+esc(p["Dette"])+' — '+money(p["Montant"],true)+'</b><span>'+fdate(p["Échéance"],true)+' · '+when+' · '+esc(p["Compte"]||"Compte non renseigné")+'</span></div><button class="btn mini ok" data-act="payDette" data-key="'+esc(x.key)+'">Payer</button>'+menu+'</div>';}
+ var a=x.a;return '<div class="alert"><div class="alr-link" data-act="goto" data-to="'+esc(a["Cible"])+'"><span class="dot '+esc(a["Niveau"])+'"></span><span>'+esc(alrText(a))+'</span></div>'+menu+'</div>';}).join("");
+ var n=items.length-visible.length;if(!D.payOK)h='<div class="msg w">Échéances détaillées indisponibles : vérifie app_APayer dans Excel. Les alertes générales restent visibles.</div>'+h;
+ if(!h)h='<div class="alert"><span class="dot vert"></span><span class="g"><b>'+(n?"Aucune action prioritaire visible.":"Aucune action prioritaire.")+'</b></span></div>';
+ if(n)h+='<div class="sub" style="padding:8px 0"><button class="btn sec" data-act="alrList">'+n+' action'+(n>1?"s ignorées":" ignorée")+' · Gérer</button></div>';return h;}
+function alrMenu(key){if(!D||!alrItems(D).some(function(a){return a.key===key;}))return toast("Alerte modifiée. Actualise.");var p=alrParts(key);openModal(sheetHead("Ignorer une action")+'<div class="card pad">'+esc(p[2])+'</div><div class="sp"></div>'+[["24h","Ignorer pendant 24 heures"],["7j","Ignorer pendant 7 jours"],["change","Ignorer jusqu’à un changement de situation"]].map(function(v){return '<button class="btn sec" data-act="alrSet" data-key="'+esc(key)+'" data-mode="'+v[0]+'">'+v[1]+'</button><div class="sp"></div>';}).join("")+'<div class="sub">Masquage local uniquement. Aucun paiement ni calcul Excel n’est modifié.</div>');}
+function alrListHtml(){var items=alrIgnored();return '<div class="sub">Préférences enregistrées uniquement sur cet appareil.</div><div class="sp"></div>'+(items.length?items.map(function(e){var p=alrParts(e.key);return '<div class="kv"><span>'+esc(p[2])+'<br><span class="sub">'+esc(alrLabel(e))+'</span></span><button class="btn sec" style="width:auto" data-act="alrSet" data-mode="show" data-key="'+esc(e.key)+'">Réactiver</button></div>';}).join(""):'<div class="sub">Aucune action ignorée.</div>');}
 function alrList(){openModal(sheetHead("Actions ignorées")+alrListHtml());}
-async function alrSet(key,mode){if(loading||saving)return toast("Actualisation en cours, réessaie.");if(!alrParts(key)||["24h","7j","change","show"].indexOf(mode)<0)return;if(mode!=="show"&&(!D||!(D.alr||[]).some(function(a){return alrKey(a)===key;})))return toast("Alerte modifiée. Actualise.");var fromList=mode==="show"&& !$("modal").classList.contains("hide");
- saving=true;try{var x=alrStore();alrQueue(x,key,mode);alrSave(x);closeModal();render();await alrSyncNow(null,false);render();if(fromList)alrList();toast((mode==="show"?"Action réactivée":"Action ignorée")+(alrStatus()==="ok"?"":" · cet appareil"));}catch(e){say("Impossible d’enregistrer la préférence : "+e.message,"e");}finally{saving=false;}}
-async function alrManualSync(){if(loading||saving)return toast("Actualisation en cours, réessaie.");saving=true;var wasOpen=!$("modal").classList.contains("hide");try{await alrSyncNow(null,true);render();if(wasOpen)alrList();toast(alrNote());}catch(e){say(e.message,"e");}finally{saving=false;}}
-
+function alrSet(key,mode){if(!alrParts(key)||["24h","7j","change","show"].indexOf(mode)<0)return;if(mode!=="show"&&(!D||!alrItems(D).some(function(a){return a.key===key;})))return toast("Alerte modifiée. Actualise.");var fromList=mode==="show"&&!$("modal").classList.contains("hide");try{var x=alrStore();alrQueue(x,key,mode);alrSave(x);closeModal();render();if(fromList)alrList();toast(mode==="show"?"Action réactivée":"Action ignorée · cet appareil");}catch(e){say("Impossible d’enregistrer la préférence : "+e.message,"e");}}
+function formPay(key){var p=D&&D.pay.find(function(x){return payKey(x)===key;});if(!p)return toast("Échéance modifiée. Actualise.");
+ openModal(sheetHead("Confirmer le paiement — "+p["Dette"])+'<div class="card pad"><div style="font-size:30px;font-weight:800">'+money(p["Montant"],true)+'</div><div class="kv"><span>Échéance à couvrir</span><b>'+fdate(p["Échéance"],true)+'</b></div><div class="kv"><span>Compte de paiement</span><b>'+esc(p["Compte"]||"Non renseigné")+'</b></div><p class="sub">Paie d’abord auprès du prêteur. Cette confirmation ne déclenche pas de transfert bancaire : elle avance uniquement l’échéance de référence dans Excel.</p><button class="btn ok" data-act="confirmPay" data-key="'+esc(key)+'" '+(!p["Compte"]?"disabled":"")+'>J’ai payé cette échéance</button>'+(!p["Compte"]?'<div class="msg w">Renseigne le compte de paiement dans Excel avant de confirmer.</div>':'')+'</div>');}
+async function confirmPay(key){if(saving||loading)return toast("Actualisation en cours. Réessaie.");var p=D&&D.pay.find(function(x){return payKey(x)===key;});if(!p||!p["Compte"])return toast("Échéance indisponible. Actualise.");
+ if(!confirm("Confirmer que tu as déjà payé "+p["Dette"]+" ("+money(p["Montant"],true)+"), échéance du "+fdate(p["Échéance"],true)+" ?"))return;
+ var file=FILE,b=document.querySelector('[data-act="confirmPay"]');saving=true;if(b)b.disabled=true;try{
+ var fresh=await gfetch(WB("/names/app_APayer/range?$select=values"));if(!payValid(fresh)||!objs(fresh.values).some(function(x){return payKey(x)===key;}))throw new Error("L’échéance a changé ou a déjà été payée. Actualise avant de réessayer.");
+ var z=await hxRead({t:"tblDettes"}),h=z.info.headers,di=h.indexOf("Dette"),ri=h.indexOf("Échéance de référence (déjà payée)"),ni=h.indexOf("Prochaine échéance"),mi=h.indexOf("Mode de paiement"),ci=h.indexOf("Compte de paiement"),pi=h.indexOf("Paiement");
+ if([di,ri,ni,mi,ci,pi].some(function(i){return i<0;}))throw new Error("Structure de tblDettes non reconnue. Aucune écriture.");
+ var matches=[];z.values.forEach(function(r,i){if(r[di]===p["Dette"])matches.push(i);});if(matches.length!==1)throw new Error("Dette absente ou en double. Aucune écriture.");
+ var i=matches[0],r=z.values[i],ref=r[ri];if(hxFormula(z.formulas[i][ri]))throw new Error("La référence est une formule. Aucune écriture.");
+ if(isNum(ref)&&ref>=p["Échéance"])throw new Error("Échéance déjà confirmée. Actualise.");
+ if(FILE!==file||r[mi]==="Prélèvement automatique"||r[ni]!==p["Échéance"]||r[ci]!==p["Compte"]||!equalCell(r[pi],p["Montant"]))throw new Error("Les données de la dette ont changé. Aucune écriture.");
+ await patchRow(z.info,z.info.hr+1+i,{"Échéance de référence (déjà payée)":p["Échéance"]});
+ try{log("Échéance confirmée : "+p["Dette"]+" · "+fdate(p["Échéance"],true));}catch(e){}
+ HIST=null;SAISIES=null;closeModal();toast("Paiement confirmé dans Excel.");saving=false;await loadAll(true);
+ }catch(e){toast(e.message);}finally{saving=false;if(b)b.disabled=false;}}
 function rAccueil(){
 var K=D.K,h="";
 var dispo=K.disponible;
@@ -635,7 +631,7 @@ var HM={
  'impots et taxes':{t:'tblPaiementsGouv',key:['Date du paiement','Date'],f:[['Date du paiement|Date','d'],['Organisme','s'],['Type de paiement','s'],["Année d'imposition",'n'],['Montant','n'],['Référence / note','s']]},
  'revenu':{t:'tblEncaissements',key:['Date de réception','Date'],f:[['Date de réception|Date','d'],['Source','s'],['Référence facture ou paie','s']]},
  'recurrente perso':{t:'tblRecurrentesPerso',key:['Description','Dépense','Libellé','Nom','Première échéance'],series:true,f:[['Description|Dépense|Libellé|Nom','s'],['Catégorie','s'],['Compte','s'],['Montant','n'],['Fréquence','s'],['Première échéance','d'],['Fin (facultatif)','d']]},
- 'paiement de dette':{t:'tblDettes',key:['Dette'],series:true,f:[['Dette','s'],['Compte de paiement','s'],['Paiement','n'],['Fréquence','s'],['Échéance de référence','d'],['Date de départ','d']]}
+ 'paiement de dette':{t:'tblDettes',key:['Dette'],series:true,f:[['Dette','s'],['Compte de paiement','s'],['Paiement','n'],['Fréquence','s'],[['Échéance de référence (déjà payée)','Échéance de référence'],'d'],['Date de départ','d']]}
 };
 HM['reserves et taxes']=HM.revenu;HM['paiement de carte']=HM.virement;HM['paiement de carte de credit']=HM.virement;
 var HX=null,HXseq=0;
@@ -782,7 +778,7 @@ $("resFichiers").innerHTML=h||'<div class="li">Aucun fichier Excel ni dossier ic
 }catch(e){say(e.message,"e");}
 }
 function pick(id,nom){if(!id){say("Aucun fichier sélectionné.","e");return;}
-FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};LS.removeItem("cache2");
+FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};LS.removeItem("cache212");
 LS.setItem("fileId",id);LS.setItem("fileName",nom||id);$("choixFichier").classList.add("hide");startApp();}
 document.addEventListener("click",function(ev){
 var t=ev.target.closest("[data-act],[data-tab]");if(!t)return;
@@ -807,7 +803,8 @@ case "virerDe":closeModal();FKEY="virement";FPRE={de:g("c")};goTab("ajouter");br
 case "alrMenu":alrMenu(g("key"));break;
 case "alrSet":alrSet(g("key"),g("mode"));break;
 case "alrList":alrList();break;
-case "alrSync":alrManualSync();break;
+case "payDette":formPay(g("key"));break;
+case "confirmPay":confirmPay(g("key"));break;
 case "goto":var to=g("to");if(to==="comptes")goTab("comptes");else if(to==="professionnel"||to==="personnel")goTab("plus");else goTab("accueil");break;
 case "form":if(saving)break;FKEY=g("k");FPRE={};CURTOK=tok();rAjouter();break;
 case "submit":submit();break;
@@ -821,7 +818,7 @@ case "editS":editS(+g("k"));break;
 case "saveS":saveS(+g("k"));break;
 case "delS":delS(+g("k"));break;
 case "changeFile":LS.removeItem("fileId");FILE=null;D=null;showSetup(true);break;
-case "refreshHard":LS.removeItem("cache2");D=null;TINFO={};AUX={};loadAll(true);break;
+case "refreshHard":LS.removeItem("cache212");D=null;TINFO={};AUX={};loadAll(true);break;
 case "logout":if(pca)pca.logoutRedirect({account:account,postLogoutRedirectUri:REDIR});else say("Aucune session Microsoft active.","w");break;
 case "reset":if(confirm("Effacer tous les réglages de cet appareil ?")){LS.clear();location.reload();}break;
 }
