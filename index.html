@@ -150,7 +150,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.2.0";
+var VERSION="2.3.0";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",loading=false,saving=false;
@@ -507,7 +507,13 @@ $("fh-n").textContent=l.length+" au total"+(sh.length?" · "+sh.length+" depuis 
 $("fh").innerHTML=l.slice(0,40).map(histItem).join("")||'<div class="li">Aucune transaction.</div>';
 }).catch(function(e){$("fh").innerHTML='<div class="li">'+esc(e.message)+'</div>';});
 }
-function histItem(x){var ent=x.ent>0;var k=HIST?HIST.indexOf(x):-1;return '<div class="hi" style="cursor:pointer" data-act="hxOpen" data-k="'+k+'" data-hx="'+esc(JSON.stringify(x))+'"><div><b>'+esc(x.desc)+'</b><div class="d">'+fdate(x.d,true)+' · '+esc(x.type)+' · '+esc(x.cpt)+'</div></div><div class="'+(ent?"pos":"out")+'">'+(ent?"+"+money(x.ent,true):"−"+money(x.sor,true))+'</div></div>';}
+function isPersoRefund(x){return hxNorm(x.type)==="depense perso"&&x.sor<0;}
+function isRefundable(x){return hxNorm(x.type)==="depense perso"&&x.sor>0&&(!x.src||x.src==="Dépenses_perso");}
+function histLabel(x){return isPersoRefund(x)?"Remboursement":x.type;}
+function histMagnitude(x){return Math.max(Math.abs(x.ent||0),Math.abs(x.sor||0));}
+function histItem(x){var cash=(x.ent||0)-(x.sor||0),k=HIST?HIST.indexOf(x):-1,attrs=' data-k="'+k+'" data-hx="'+esc(JSON.stringify(x))+'"';
+return '<div class="hi" style="cursor:pointer" data-act="hxOpen"'+attrs+'><div><b>'+esc(x.desc)+'</b><div class="d">'+fdate(x.d,true)+' · '+esc(histLabel(x))+' · '+esc(x.cpt)+'</div></div><div style="text-align:right;flex-shrink:0"><div class="'+(cash>0?"pos":"out")+'">'+(cash>0?"+":cash<0?"−":"")+money(Math.abs(cash),true)+'</div>'+(isRefundable(x)?'<button class="btn mini sec" style="margin-top:6px;padding:4px 8px;font-size:11px" data-act="rfOpen"'+attrs+'>Rembourser</button>':'')+'</div></div>';}
+
 async function ficheFin(g){
 var f=D.fin.filter(function(x){return x["Regroupement"]===g;})[0];if(!f)return;
 var h=sheetHead(g)+'<div class="card pad"><div style="font-size:32px;font-weight:800">'+money(f["Solde"],true)+'</div><div class="sub">Solde restant estimé · '+esc(f["Type"])+'</div>';
@@ -564,7 +570,7 @@ if(k==="cpts")return cptList(false);if(k==="cptsNC")return cptList(true);
 if(k==="cartes")return D.vue.filter(function(v){return v["Groupe"]==="Cartes de crédit";}).map(function(v){return v["Compte"];});
 if(k==="orgs")return ["ARC (fédéral)","Revenu Québec"];
 if(k==="typs")return ["Acompte provisionnel","Solde d'impôt","TPS/TVQ","Autre"];
-if(k==="typsRev")return ["Cadeau","Allocation","Remboursement","Vente","Intérêts","Autre"];
+if(k==="typsRev")return ["Cadeau","Allocation","Vente","Intérêts","Autre"];
 if(k==="sources")return AUX.sources||[];
 if(k==="refs")return AUX.refs||[];
 return [];
@@ -584,7 +590,7 @@ else h+=lab+'<input id="'+id+'" type="'+(f[2]==="number"?"number":"text")+'" inp
 h+='<div class="sp"></div><div class="sp"></div><button class="btn" id="f-go" data-act="submit">Enregistrer</button>';
 if(FKEY==="encaiss")h+='<div class="sub" style="margin-top:8px">Les montants (brut, taxes, réserves) sont calculés par Excel à partir de la facture ou de la paie choisie.</div>';
 if(FKEY==="virement"||FKEY==="carte")h+='<div class="sub" style="margin-top:8px">Un virement ou un paiement de carte n\'est jamais compté comme une dépense.</div>';
-if(FKEY==="revenu")h+='<div class="sub" style="margin-top:8px">Pour un cadeau, une allocation, un remboursement, etc. Le solde du compte augmente et le revenu apparaît dans l\'historique. Une paie ou une facture se saisit dans « Encaissement ou revenu ».</div>';
+if(FKEY==="revenu")h+='<div class="sub" style="margin-top:8px">Pour un cadeau, une allocation, une vente, etc. Pour un remboursement d’achat, ouvre la dépense d’origine dans Historique et utilise « Rembourser ». Une paie ou une facture se saisit dans « Encaissement ou revenu ».</div>';
 h+='</div>';
 $("v-ajouter").innerHTML=h;
 if(FKEY==="encaiss"&&!AUX.loaded)loadAux();
@@ -611,7 +617,7 @@ try{
 var r=null;
 if(k==="depense"){if(!val("cpt")){toast("Choisis un compte.");throw new Error("");}
 r=await addRow("tblDepensesPerso","Date",{"Date":serial(d),"Description":val("desc").trim()||val("cat"),"Catégorie":val("cat"),"Montant":m,"Compte":val("cpt"),"Note":CURTOK},{token:CURTOK,tokenH:"Note"});LS.setItem("last-cat",val("cat"));LS.setItem("last-cpt",val("cpt"));}
-else if(k==="revenu"){if(!val("cpt")){toast("Choisis un compte.");throw new Error("");}
+else if(k==="revenu"){if(val("typ")==="Remboursement"){toast("Utilise le bouton Rembourser dans l’historique.");throw new Error("");}if(!val("cpt")){toast("Choisis un compte.");throw new Error("");}
 r=await addRow("tblAutresRevenus","Date",{"Date":serial(d),"Description":val("desc").trim()||val("typ"),"Type":val("typ"),"Montant":m,"Compte":val("cpt"),"Note":CURTOK},{token:CURTOK,tokenH:"Note"});LS.setItem("last-cpt",val("cpt"));}
 else if(k==="virement"||k==="carte"){var de=val("de"),vers=val("vers");if(de===vers){toast("Choisis deux comptes différents.");throw new Error("");}
 r=await addRow("tblVirements","Date",{"Date":serial(d),"De (compte)":de,"Vers (compte)":vers,"Montant":m,"Note":CURTOK+(val("note")?" "+val("note"):"")},{token:CURTOK,tokenH:"Note"});}
@@ -650,26 +656,132 @@ function hxSnapshot(row,formulas){return row.map(function(v,i){return hxFormula(
 function hxSameSnapshot(a,b){return JSON.stringify(a)===JSON.stringify(b);}
 function hxRowUrl(info,row){var a=letter(info.c1)+row+':'+letter(info.c1+info.headers.length-1)+row;return WB("/worksheets('"+q(info.sheet)+"')/range(address='"+a+"')");}
 async function hxRead(cfg){delete TINFO[cfg.t];var info=await tinfo(cfg.t);var z=await gfetch(WB("/tables('"+cfg.t+"')/dataBodyRange?$select=values,formulas"));if(!z||!Array.isArray(z.values)||!Array.isArray(z.formulas)||z.values.length!==z.formulas.length||z.values.some(function(r,i){return !Array.isArray(z.formulas[i])||z.formulas[i].length!==r.length||r.length!==info.headers.length;}))throw new Error('Lecture des formules impossible : aucune modification autorisée.');return {info:info,values:z.values,formulas:z.formulas};}
-function hxDescribe(x){return '<b>'+esc(x.desc)+'</b><div class="sub">'+esc(x.type)+' · '+fdate(x.d,true)+' · '+esc(x.cpt)+' · '+money(Math.max(x.ent||0,x.sor||0),true)+'</div>';}
-function hxScore(x,r,fields){var score=0;fields.forEach(function(f){var v=r[f.i];if(f.kind==='d'&&histDate(v)===x.d)score+=8;if(f.kind==='n'&&typeof v==='number'&&Math.abs(v-Math.max(x.ent||0,x.sor||0))<0.005)score+=5;if(f.kind==='s'&&v!=null&&v!==''){if(hxNorm(v)===hxNorm(x.cpt))score+=3;if(hxNorm(v)===hxNorm(x.desc))score+=5;else if(hxNorm(v).length>=4&&hxNorm(x.desc).indexOf(hxNorm(v))>=0)score+=2;}});return score;}
+/* Remboursement d'achat : écriture signée dans tblDepensesPerso.
+   Le lien est stocké dans la colonne Note (ou Source) existante. */
+var RF=null;
+function rfCols(z){
+ var h=z.info.headers,c={d:hxCol(h,'Date'),desc:hxCol(h,'Description'),cat:hxCol(h,'Catégorie'),m:hxCol(h,'Montant'),acct:hxCol(h,'Compte|Compte utilisé'),note:hxCol(h,'Note|Source')};
+ if(Object.keys(c).some(function(k){return c[k]<0;}))throw new Error('Colonnes de dépenses personnelles non reconnues. Aucune écriture.');
+ return c;
+}
+function rfNoteOf(o){return String(o.Note==null?(o.Source==null?'':o.Source):o.Note);}
+function rfTag(note,kind){var re=kind==='origin'?/(?:^|\s)rfid#([a-z0-9]+)(?=\s|$)/:/(?:^|\s)rf-of#([a-z0-9]+)(?=\s|$)/;var m=re.exec(String(note==null?'':note));return m?m[1]:'';}
+function rfCents(n){return Math.round(Number(n)*100);}
+function rfInfo(z,r){
+ var c=rfCols(z);return {d:histDate(r[c.d]),desc:String(r[c.desc]||''),cat:String(r[c.cat]||''),m:r[c.m],acct:String(r[c.acct]||''),note:r[c.note],id:rfTag(r[c.note],'origin'),parent:rfTag(r[c.note],'parent')};
+}
+function rfLinked(z,id){if(!id)return [];var c=rfCols(z);return z.values.map(function(r,i){return {row:r,i:i,amount:r[c.m]};}).filter(function(o){return rfTag(o.row[c.note],'parent')===id;});}
+function rfHasRefunds(z,r){var a=rfInfo(z,r);return !!a.id&&rfLinked(z,a.id).length>0;}
+function rfIsLinkedRefund(z,r){return !!rfInfo(z,r).parent;}
+function rfProtected(z,r){return rfHasRefunds(z,r)||rfIsLinkedRefund(z,r);}
+function rfCheck(z,r){
+ var a=rfInfo(z,r),c=rfCols(z);
+ if(!isNum(a.m)||a.m<=0||a.parent||a.d===null||!a.cat||!a.acct)throw new Error('Cette ligne n’est pas une dépense personnelle remboursable.');
+ if(a.id&&z.values.filter(function(v){return rfTag(v[c.note],'origin')===a.id;}).length!==1)throw new Error('Référence de dépense en double. Vérifie Excel avant de rembourser.');
+ var linked=rfLinked(z,a.id);
+ if(linked.some(function(o){var v=rfInfo(z,o.row);return !isNum(v.m)||v.m>=0||v.cat!==a.cat||v.d===null;}))throw new Error('Un remboursement lié est incomplet ou incohérent. Vérifie Excel.');
+ var paid=linked.reduce(function(n,o){return n+rfCents(-o.amount);},0);
+ return {a:a,paid:paid,remain:Math.max(0,rfCents(a.m)-paid),linked:linked};
+}
+function rfMatches(z,r,x){var a=rfInfo(z,r);return a.d===x.d&&a.desc===String(x.desc||'')&&a.cat===String(x.cat||'')&&a.acct===String(x.cpt||'')&&isNum(a.m)&&rfCents(a.m)===rfCents(x.sor);}
+async function rfOpen(k,expected){
+ if(saving||loading)return toast('Actualisation en cours. Réessaie.');
+ var x=HIST&&HIST[k];if(!x||JSON.stringify(x)!==expected||!isRefundable(x))return toast('Actualise l’historique.');
+ var seq=++HXseq,file=FILE;RF=null;
+ openModal(sheetHead('Rembourser une dépense')+'<div class="card pad">'+hxDescribe(x)+'<p class="sub">Vérification de la dépense dans Excel…</p></div>');
+ try{
+  var z=await hxRead(HM['depense perso']);if(seq!==HXseq||file!==FILE||$('modal').classList.contains('hide'))return;
+  var matches=z.values.map(function(r,i){return {r:r,i:i};}).filter(function(o){return rfMatches(z,o.r,x);});
+  if(!matches.length)throw new Error('La dépense d’origine a changé ou n’est plus présente. Actualise l’historique.');
+  RF={file:file,seq:seq,z:z,x:x,matches:matches,token:tok(),id:tok().slice(6),selected:null};
+  if(matches.length===1)return rfPick(matches[0].i);
+  var h=sheetHead('Choisir la dépense à rembourser')+'<div class="card pad">'+hxDescribe(x)+'<p class="sub">Plusieurs lignes correspondent. Choisis la ligne exacte ; aucune écriture tant que tu ne confirmes pas.</p>';
+  h+=matches.map(function(o){var a=rfInfo(z,o.r);return '<button class="btn sec" style="margin:5px 0" data-act="rfPick" data-k="'+o.i+'">Ligne '+(z.info.hr+1+o.i)+' · '+esc(a.note||'sans note')+'</button>';}).join('')+'</div>';openModal(h);
+ }catch(e){if(seq===HXseq&&!$('modal').classList.contains('hide'))openModal(sheetHead('Remboursement indisponible')+'<div class="msg w">'+esc(e.message)+'</div>');}
+}
+function rfPick(i){
+ var r=RF;if(!r||r.file!==FILE||r.seq!==HXseq||saving)return;
+ var o=r.matches.find(function(v){return v.i===i;});if(!o)return;
+ try{
+  var z=r.z,c=rfCols(z),state=rfCheck(z,o.r);r.selected={i:i,snap:hxSnapshot(o.r,z.formulas[i])};
+  if(z.formulas[i][c.note]&&hxFormula(z.formulas[i][c.note]))throw new Error('La note de la dépense est calculée. Aucun lien ne peut être écrit.');
+  var a=state.a,h=sheetHead('Rembourser une dépense')+'<div class="card pad"><b>'+esc(a.desc||a.cat)+'</b><div class="sub">'+fdate(a.d,true)+' · '+esc(a.cat)+' · '+esc(a.acct)+'</div>'+
+   '<div class="kv"><span>Dépense initiale</span><b>'+money(a.m,true)+'</b></div><div class="kv"><span>Déjà remboursé</span><b class="g">'+money(state.paid/100,true)+'</b></div><div class="kv"><span>Encore remboursable</span><b>'+money(state.remain/100,true)+'</b></div>';
+  if(state.remain<=0){openModal(h+'<div class="msg i">Cette dépense est intégralement remboursée.</div></div>');return;}
+  var accounts=cptList(false);if(accounts.indexOf(a.acct)<0)accounts.push(a.acct);
+  h+='<label for="rf-m">Montant reçu ($)</label><input class="big" id="rf-m" type="number" inputmode="decimal" step="0.01" min="0.01" max="'+(state.remain/100)+'" value="'+(state.remain/100).toFixed(2)+'">'+
+    '<label for="rf-d">Date réelle du remboursement</label><input id="rf-d" type="date" min="'+sd(a.d).toISOString().slice(0,10)+'" max="'+todayIso()+'" value="'+todayIso()+'">'+
+    '<label for="rf-c">Compte ou carte crédité</label><select id="rf-c">'+accounts.map(function(v){return '<option'+(v===a.acct?' selected':'')+'>'+esc(v)+'</option>';}).join('')+'</select>'+
+    '<p class="sub">La dépense initiale restera dans l’historique. Le remboursement sera une dépense négative dans la même catégorie, à la date reçue ; il ne sera pas compté comme un revenu.</p>'+
+    '<button id="rf-go" class="btn" data-act="rfSave">Enregistrer le remboursement</button><div class="sub" id="rf-status"></div></div>';
+  openModal(h);
+ }catch(e){openModal(sheetHead('Remboursement indisponible')+'<div class="msg w">'+esc(e.message)+'</div>');}
+}
+async function rfSave(){
+ var r=RF;if(!r||!r.selected||r.file!==FILE||r.seq!==HXseq||saving||loading)return;
+ var b=$('rf-go'),m=Number($('rf-m').value),d0=$('rf-d').value,acct=$('rf-c').value;
+ if(!Number.isFinite(m)||m<=0||Math.abs(m-rfCents(m)/100)>0.0000001||!d0||!acct)return toast('Entre un montant positif à deux décimales, une date et un compte.');
+ var d=serial(d0),cents=rfCents(m);if(!isNum(d)||d>todaySerial())return toast('Choisis la date du remboursement déjà reçu.');
+ saving=true;b.disabled=true;b.textContent='Vérification…';var status=$('rf-status'),writeAttempted=false;
+ try{
+  var z=await hxRead(HM['depense perso']),c=rfCols(z);
+  if(FILE!==r.file||JSON.stringify(z.info.headers)!==JSON.stringify(r.z.info.headers))throw new Error('Le classeur ou ses colonnes ont changé. Recommence la sélection.');
+  var candidates=z.values.map(function(row,i){return {row:row,i:i};}).filter(function(o){return hxSameSnapshot(r.selected.snap,hxSnapshot(o.row,z.formulas[o.i]));});
+  if(candidates.length!==1)throw new Error('La dépense a changé ou est en double. Actualise l’historique avant de réessayer.');
+  var o=candidates[0],state=rfCheck(z,o.row),a=state.a,id=a.id||r.id;
+  if(d<a.d)throw new Error('Le remboursement ne peut pas précéder la dépense initiale.');
+  var note=r.token+' rf-of#'+id,description='Remboursement — '+(a.desc||a.cat);
+  var vals={"Date":d,"Description":description,"Catégorie":a.cat,"Montant":-cents/100,"Compte":acct,"Note":note};
+  // Retry with the identical token only. If a previous write succeeded, don't submit another one.
+  var prior=z.values.filter(function(v){return String(v[c.note])===note;});
+  if(prior.length){if(prior.length!==1||!Object.keys(mappedVals(z.info,vals)).every(function(k){return equalCell(prior[0][z.info.headers.indexOf(k)],mappedVals(z.info,vals)[k]);}))throw new Error('Une saisie incomplète ou différente porte déjà cette référence. Vérifie Excel.');
+   RF=null;HIST=null;SAISIES=null;closeModal();toast('Remboursement déjà enregistré.');saving=false;await loadAll(true);return;}
+  if(cents>state.remain)throw new Error('Le montant dépasse le reste remboursable : '+money(state.remain/100,true)+'.');
+  var next=z.values.findIndex(function(v){return v[c.d]===''||v[c.d]==null;});
+  if(next<0)throw new Error('Le tableau des dépenses est plein.');
+  var targetCols=Object.keys(mappedVals(z.info,vals)).map(function(k){return z.info.headers.indexOf(k);});
+  if(targetCols.some(function(i){var v=z.values[next][i];return (v!==''&&v!=null)||hxFormula(z.formulas[next][i]);}))throw new Error('La première ligne libre contient déjà une saisie ou une formule. Vérifie Excel avant de continuer.');
+  if(!a.id){
+   if(hxFormula(z.formulas[o.i][c.note])||(a.note!==''&&a.note!=null&&typeof a.note!=='string'))throw new Error('La note existante ne peut pas être modifiée sans risque.');
+   // Keep the user's note verbatim, adding only a stable reference at the beginning.
+   var marker='rfid#'+id+(a.note?' '+a.note:'');writeAttempted=true;
+   await patchRow(z.info,z.info.hr+1+o.i,{"Note":marker});o.row[c.note]=marker;z.formulas[o.i][c.note]=marker;r.selected.snap=hxSnapshot(o.row,z.formulas[o.i]);
+  }
+  if(FILE!==r.file)throw new Error('Le fichier a changé. Vérifie Excel avant de recommencer.');
+  writeAttempted=true;b.textContent='Enregistrement…';
+  await addRow('tblDepensesPerso','Date',vals,{token:r.token,tokenH:'Note'});
+  RF=null;HIST=null;SAISIES=null;closeModal();toast('Remboursement enregistré : +'+money(cents/100,true));saving=false;await loadAll(true);
+ }catch(e){if(status)status.textContent=(writeAttempted?'Vérifie Excel avant toute nouvelle tentative. Si la colonne Montant refuse les valeurs négatives, autorise-les dans la validation de données. ':'')+e.message;toast(e.message);}
+ finally{saving=false;if(b){b.disabled=false;b.textContent='Enregistrer le remboursement';}}
+}
+// Refresh the selected source row before usual Mes saisies edits/deletions.
+async function rfReadSaved(s){
+ var z=await hxRead(HM['depense perso']),r=z.values[s.i],c=rfCols(z),o=s.o;
+ if(!r||z.info.hr+1+s.i!==s.row||histDate(r[c.d])!==histDate(o.Date)||String(r[c.desc]||'')!==String(o.Description||'')||String(r[c.cat]||'')!==String(o['Catégorie']||'')||!equalCell(r[c.m],o.Montant)||String(r[c.acct]||'')!==String(o.Compte||'')||String(r[c.note]||'')!==rfNoteOf(o))throw new Error('La ligne a changé depuis la dernière actualisation. Recharge les saisies.');
+ if([c.d,c.desc,c.cat,c.m,c.acct,c.note].some(function(i){return hxFormula(z.formulas[s.i][i]);}))throw new Error('Cellule calculée : modification bloquée.');
+ return z;
+}
+
+function hxDescribe(x){return '<b>'+esc(x.desc)+'</b><div class="sub">'+esc(histLabel(x))+' · '+fdate(x.d,true)+' · '+esc(x.cpt)+' · '+money(histMagnitude(x),true)+'</div>';}
+function hxScore(x,r,fields){var score=0;fields.forEach(function(f){var v=r[f.i];if(f.kind==='d'&&histDate(v)===x.d)score+=8;if(f.kind==='n'&&typeof v==='number'&&Math.abs(v-(isPersoRefund(x)?x.sor:histMagnitude(x)))<0.005)score+=5;if(f.kind==='s'&&v!=null&&v!==''){if(hxNorm(v)===hxNorm(x.cpt))score+=3;if(hxNorm(v)===hxNorm(x.desc))score+=5;else if(hxNorm(v).length>=4&&hxNorm(x.desc).indexOf(hxNorm(v))>=0)score+=2;}});return score;}
 async function hxOpen(k,expected){if(saving||loading){toast('Actualisation en cours. Réessaie.');return;}var x=HIST&&HIST[k];if(!x||JSON.stringify(x)!==expected)return toast('Actualise l’historique.');var key=x.src==='Autres_revenus'?'autres revenus':hxNorm(x.type);var cfg=Object.prototype.hasOwnProperty.call(HM,key)?HM[key]:null;if(!cfg){openModal(sheetHead('Transaction')+'<div class="card pad">'+hxDescribe(x)+'<p>Ce type de transaction n’a pas de source reconnue. Aucune écriture autorisée.</p></div>');return;}
 var seq=++HXseq, file=FILE;HX=null;openModal(sheetHead('Retrouver la source')+'<div class="card pad">'+hxDescribe(x)+'<p class="sub">Recherche dans '+esc(cfg.t)+'…</p></div>');
 try{var z=await hxRead(cfg);if(seq!==HXseq||file!==FILE||$('modal').classList.contains('hide'))return;var fields=hxFields(z.info,cfg),ki=hxCol(z.info.headers,cfg.key);if(ki<0||!fields.length)throw new Error('Colonnes sources non reconnues. Aucune écriture autorisée.');var rows=z.values.map(function(r,i){return {r:r,f:z.formulas[i],i:i,score:hxScore(x,r,fields)};}).filter(function(o){return o.r[ki]!==''&&o.r[ki]!=null&&o.r[ki]!==0;}).sort(function(a,b){return b.score-a.score||b.i-a.i;});HX={x:x,cfg:cfg,z:z,fields:fields,rows:rows,file:file,seq:seq};hxListView();}catch(e){if(seq===HXseq&&!$('modal').classList.contains('hide'))openModal(sheetHead('Source indisponible')+'<div class="msg w">'+esc(e.message)+'</div>');}}
 function hxListView(){var h=HX;if(!h)return;openModal(sheetHead('Choisir la ligne source')+'<div class="card pad">'+hxDescribe(h.x)+'<div class="sub" style="margin-top:8px">'+esc(h.cfg.t)+' — les correspondances sont des suggestions, vérifie la ligne avant de la choisir.</div>'+(h.cfg.series?'<div class="msg w">Cette source est un échéancier : modifier la ligne peut changer plusieurs transactions, passées et futures.</div>':'')+'<label for="hx-q">Chercher dans les lignes Excel</label><input id="hx-q" placeholder="Montant, description, référence…"><div id="hx-list"></div></div>');$('hx-q').addEventListener('input',hxListRows);hxListRows();}
 function hxListRows(){var h=HX,el=$('hx-list');if(!h||!el)return;var q0=hxNorm($('hx-q').value),rows=h.rows.filter(function(o){return !q0||hxNorm(o.r.join(' ')).indexOf(q0)>=0;});el.innerHTML=rows.slice(0,100).map(function(o){var summary=h.fields.map(function(f){var v=o.r[f.i];if(v==null||v==='')return '';if(f.kind==='d'&&histDate(v)!==null)v=fdate(histDate(v),true);return '<span class="sub">'+esc(h.z.info.headers[f.i])+': '+esc(v)+'</span>';}).filter(Boolean).join(' · ');return '<div class="li" data-act="hxPick" data-k="'+o.i+'"><div class="t"><b>Ligne Excel '+(h.z.info.hr+1+o.i)+'</b><div>'+summary+'</div></div><div>›</div></div>';}).join('')||'<div class="sub">Aucune ligne trouvée.</div>';if(rows.length>100)el.innerHTML+='<p class="sub">100 lignes affichées. Affine la recherche.</p>';}
-function hxPick(i){var h=HX;if(!h||saving)return;var o=h.rows.find(function(a){return a.i===i;});if(!o)return;h.selected=o;var fields=h.fields.filter(function(f){return !hxFormula(o.f[f.i]);});h.editable=fields;var html=sheetHead('Modifier la source Excel')+'<div class="card pad">'+hxDescribe(h.x)+'<p class="sub">'+esc(h.cfg.t)+' · ligne '+(h.z.info.hr+1+i)+'</p>'+(h.cfg.series?'<div class="msg w">Modification de l’échéancier complet, pas uniquement de cette occurrence.</div>':'')+(h.cfg===HM.revenu?'<div class="msg i">Le montant du revenu et les réserves restent calculés depuis les sources de facturation ou de paie.</div>':'');
+function hxPick(i){var h=HX;if(!h||saving)return;var o=h.rows.find(function(a){return a.i===i;});if(!o)return;h.selected=o;if(h.cfg===HM['depense perso']&&rfProtected(h.z,o.r)){openModal(sheetHead('Transaction liée')+'<div class="card pad">'+hxDescribe(h.x)+'<p class="sub">'+(rfIsLinkedRefund(h.z,o.r)?'Pour corriger ce remboursement, annule-le dans Mes saisies puis enregistre de nouveau.':'Cette dépense a un remboursement associé. Annule d’abord ses remboursements dans Mes saisies pour modifier la dépense d’origine.')+'</p><button class="btn sec" data-act="rfMine">Ouvrir Mes saisies</button></div>');return;}var fields=h.fields.filter(function(f){return !hxFormula(o.f[f.i]);});h.editable=fields;var html=sheetHead('Modifier la source Excel')+'<div class="card pad">'+hxDescribe(h.x)+'<p class="sub">'+esc(h.cfg.t)+' · ligne '+(h.z.info.hr+1+i)+'</p>'+(h.cfg.series?'<div class="msg w">Modification de l’échéancier complet, pas uniquement de cette occurrence.</div>':'')+(h.cfg===HM.revenu?'<div class="msg i">Le montant du revenu et les réserves restent calculés depuis les sources de facturation ou de paie.</div>':'');
 fields.forEach(function(f){var v=o.r[f.i],id='hx-f'+f.i,kind=f.kind;if(kind==='d')v=histDate(v)===null?'':sd(histDate(v)).toISOString().slice(0,10);if(kind==='p'&&isNum(v))v=v*100;html+='<label for="'+id+'">'+esc(h.z.info.headers[f.i])+(kind==='p'?' (%)':'')+'</label><input id="'+id+'" type="'+(kind==='d'?'date':kind==='s'?'text':'number')+'" '+(kind==='n'||kind==='p'?'step="any" inputmode="decimal"':'')+' value="'+esc(v)+'">';});
 html+=fields.length?'<div class="sp"></div><button class="btn" data-act="hxSave" id="hx-save">Vérifier et enregistrer</button>':'<p>Aucun champ de saisie reconnu.</p>';html+='<div class="sp"></div><button class="btn sec" data-act="hxBack">Revenir aux lignes sources</button><div class="sub" id="hx-status"></div></div>';openModal(html);}
 function hxChanges(h){var changes=[];h.editable.forEach(function(f){var raw=$('hx-f'+f.i).value,old=h.selected.r[f.i],v=raw;if(f.kind==='d'){var d=histDate(old);if(raw===''&&old!==''&&old!=null&&d===null)throw new Error('Date source non reconnue : '+h.z.info.headers[f.i]);if(raw!==''&&d!==null&&serial(raw)===d)return;v=raw===''?'':serial(raw);if(v!==''&&!isNum(v))throw new Error('Date invalide.');}else if(f.kind==='n'||f.kind==='p'){if(raw==='')v='';else{v=Number(raw);if(!Number.isFinite(v)||v<0||(f.kind==='p'&&v>100))throw new Error('Montant ou pourcentage invalide.');if(f.kind==='p')v/=100;}}else if(/^\s*[=+@-]/.test(raw)&&raw!==String(old==null?'':old))throw new Error('Texte commençant par un caractère de formule non autorisé.');if(!hxSame(old,v))changes.push({i:f.i,v:v,old:old==null?'':old});});return changes;}
 async function hxSave(){if(saving||loading||!HX||!HX.selected)return;var h=HX;if(h.file!==FILE)return toast('Le fichier a changé.');var changes;try{changes=hxChanges(h);}catch(e){return toast(e.message);}if(!changes.length)return toast('Aucune modification.');if(changes.some(function(c){var field=h.editable.find(function(f){return f.i===c.i;});return field&&field.kind==='n'&&c.v===''&&h.z.info.headers[c.i]!=="Année d'imposition";}))return toast('Un montant ne peut pas être vide.');var key=hxCol(h.z.info.headers,h.cfg.key);if(changes.some(function(c){return c.i===key&&c.v==='';}))return toast('Le champ principal ne peut pas être vide.');var d=hxCol(h.z.info.headers,['De (compte)','De','Compte source']),a=hxCol(h.z.info.headers,['Vers (compte)','Vers','Compte destination','Compte destinataire','Destinataire']);function after(i){var c=changes.find(function(c){return c.i===i;});return c?c.v:h.selected.r[i];}if(h.cfg===HM.virement&&d>=0&&a>=0&&(!after(d)||!after(a)||after(d)===after(a)))return toast('Choisis deux comptes différents.');if(!confirm('Confirmer la modification dans '+h.cfg.t+' ?\n'+changes.map(function(c){return h.z.info.headers[c.i]+': '+c.old+' → '+c.v;}).join('\n')+(h.cfg.series?'\nCette modification peut affecter plusieurs échéances.':'')))return;
 saving=true;var b=$('hx-save');if(b)b.disabled=true;var status=$('hx-status');if(status)status.textContent='Vérification de la ligne Excel…';var wrote=false;
-try{var z=await hxRead(h.cfg);if(FILE!==h.file||JSON.stringify(z.info.headers)!==JSON.stringify(h.z.info.headers))throw new Error('Structure du tableau modifiée. Recommence la sélection.');var snap=hxSnapshot(h.selected.r,h.selected.f),matches=[];z.values.forEach(function(r,i){if(hxSameSnapshot(snap,hxSnapshot(r,z.formulas[i])))matches.push(i);});if(matches.length!==1)throw new Error('Ligne changée, supprimée ou en double. Aucune écriture : actualise et vérifie Excel.');var i=matches[0],row=z.info.hr+1+i,vals=z.info.headers.map(function(){return null;});changes.forEach(function(c){if(hxFormula(z.formulas[i][c.i]))throw new Error('Cellule calculée : écriture bloquée.');vals[c.i]=c.v;});var url=hxRowUrl(z.info,row);wrote=true;await gfetch(url,{method:'PATCH',body:{values:[vals]}});var check=await gfetch(url+'?$select=values,formulas');if(!check.values||!check.values[0]||!check.formulas||!check.formulas[0]||!changes.every(function(c){return hxSame(check.values[0][c.i],c.v)&&!hxFormula(check.formulas[0][c.i]);})||z.formulas[i].some(function(f,j){return hxFormula(f)&&f!==check.formulas[0][j];}))throw new Error('Écriture non confirmée. Vérifie la ligne Excel avant toute nouvelle tentative.');try{log('Modification '+h.cfg.t+' ligne '+row+' : '+changes.map(function(c){return z.info.headers[c.i]+' ['+c.old+' → '+c.v+']';}).join(' ; '));}catch(e){}HX=null;closeModal();toast('Modification vérifiée dans Excel.');HIST=null;SAISIES=null;saving=false;await loadAll(true);}
+try{var z=await hxRead(h.cfg);if(FILE!==h.file||JSON.stringify(z.info.headers)!==JSON.stringify(h.z.info.headers))throw new Error('Structure du tableau modifiée. Recommence la sélection.');var snap=hxSnapshot(h.selected.r,h.selected.f),matches=[];z.values.forEach(function(r,i){if(hxSameSnapshot(snap,hxSnapshot(r,z.formulas[i])))matches.push(i);});if(matches.length!==1)throw new Error('Ligne changée, supprimée ou en double. Aucune écriture : actualise et vérifie Excel.');var i=matches[0];if(h.cfg===HM['depense perso']&&rfProtected(z,z.values[i]))throw new Error('Transaction liée à un remboursement : modification bloquée.');var row=z.info.hr+1+i,vals=z.info.headers.map(function(){return null;});changes.forEach(function(c){if(hxFormula(z.formulas[i][c.i]))throw new Error('Cellule calculée : écriture bloquée.');vals[c.i]=c.v;});var url=hxRowUrl(z.info,row);wrote=true;await gfetch(url,{method:'PATCH',body:{values:[vals]}});var check=await gfetch(url+'?$select=values,formulas');if(!check.values||!check.values[0]||!check.formulas||!check.formulas[0]||!changes.every(function(c){return hxSame(check.values[0][c.i],c.v)&&!hxFormula(check.formulas[0][c.i]);})||z.formulas[i].some(function(f,j){return hxFormula(f)&&f!==check.formulas[0][j];}))throw new Error('Écriture non confirmée. Vérifie la ligne Excel avant toute nouvelle tentative.');try{log('Modification '+h.cfg.t+' ligne '+row+' : '+changes.map(function(c){return z.info.headers[c.i]+' ['+c.old+' → '+c.v+']';}).join(' ; '));}catch(e){}HX=null;closeModal();toast('Modification vérifiée dans Excel.');HIST=null;SAISIES=null;saving=false;await loadAll(true);}
 catch(e){if(status)status.textContent=(wrote?'Vérifie Excel avant de réessayer. ':'')+e.message;toast(e.message);}finally{saving=false;if(b)b.disabled=false;}}
 var HF={q:"",cpt:"",cat:"",type:"",du:"",au:"",min:"",mode:"all",max:60};
 async function rHisto(){
 var h='<h2 style="margin-top:6px">Historique</h2><div class="chips"><button data-act="hmode" data-k="all" class="'+(HF.mode==="all"?"on":"")+'">Toutes les transactions · modifier</button><button data-act="hmode" data-k="mine" class="'+(HF.mode==="mine"?"on":"")+'">Mes saisies (modifiables)</button></div>';
 if(HF.mode==="all"){
-h+='<div class="card pad"><input id="h-q" placeholder="Rechercher" value="'+esc(HF.q)+'"><div class="fl"><div><label for="h-c">Compte</label><select id="h-c"><option value="">Tous</option>'+cptList(false).map(function(x){return '<option'+(x===HF.cpt?" selected":"")+'>'+esc(x)+'</option>';}).join("")+'</select></div><div><label for="h-t">Type</label><select id="h-t"><option value="">Tous</option>'+["Revenu","Réserves et taxes","Dépense perso","Récurrente perso","Paiement de dette","Dépense pro","Virement","Impôts et taxes"].map(function(x){return '<option'+(x===HF.type?" selected":"")+'>'+x+'</option>';}).join("")+'</select></div><div><label for="h-d">Du</label><input id="h-d" type="date" value="'+HF.du+'"></div><div><label for="h-a">Au</label><input id="h-a" type="date" value="'+HF.au+'"></div><div><label for="h-k">Catégorie</label><select id="h-k"><option value="">Toutes</option>'+D.bud.map(function(b){return '<option'+(b["Catégorie"]===HF.cat?" selected":"")+'>'+esc(b["Catégorie"])+'</option>';}).join("")+'</select></div><div><label for="h-m">Montant min. ($)</label><input id="h-m" type="number" inputmode="decimal" value="'+HF.min+'"></div></div></div>';
+h+='<div class="card pad"><input id="h-q" placeholder="Rechercher" value="'+esc(HF.q)+'"><div class="fl"><div><label for="h-c">Compte</label><select id="h-c"><option value="">Tous</option>'+cptList(false).map(function(x){return '<option'+(x===HF.cpt?" selected":"")+'>'+esc(x)+'</option>';}).join("")+'</select></div><div><label for="h-t">Type</label><select id="h-t"><option value="">Tous</option>'+["Revenu","Réserves et taxes","Dépense perso","Remboursement","Récurrente perso","Paiement de dette","Dépense pro","Virement","Impôts et taxes"].map(function(x){return '<option'+(x===HF.type?" selected":"")+'>'+x+'</option>';}).join("")+'</select></div><div><label for="h-d">Du</label><input id="h-d" type="date" value="'+HF.du+'"></div><div><label for="h-a">Au</label><input id="h-a" type="date" value="'+HF.au+'"></div><div><label for="h-k">Catégorie</label><select id="h-k"><option value="">Toutes</option>'+D.bud.map(function(b){return '<option'+(b["Catégorie"]===HF.cat?" selected":"")+'>'+esc(b["Catégorie"])+'</option>';}).join("")+'</select></div><div><label for="h-m">Montant min. ($)</label><input id="h-m" type="number" inputmode="decimal" value="'+HF.min+'"></div></div></div>';
 h+='<div class="card" id="hl" style="margin-top:10px"><div class="li">Chargement…</div></div><div style="margin-top:10px"><button class="btn sec" data-act="hmore">Voir plus</button></div>';
 $("v-histo").innerHTML=h;
 ["h-q","h-c","h-t","h-d","h-a","h-k","h-m"].forEach(function(id){$(id).addEventListener("input",function(){hRead();hList();});});
@@ -683,12 +795,12 @@ try{await loadSaisies();mesSaisies();}catch(e){$("hl").innerHTML='<div class="li
 function hRead(){HF.q=$("h-q").value;HF.cpt=$("h-c").value;HF.type=$("h-t").value;HF.du=$("h-d").value;HF.au=$("h-a").value;HF.cat=$("h-k").value;HF.min=$("h-m").value;HF.max=60;}
 function hList(){
 var l=(HIST||[]).filter(function(x){
-if(HF.cpt&&x.cpt!==HF.cpt)return false;if(HF.type&&x.type!==HF.type)return false;if(HF.cat&&x.cat!==HF.cat)return false;
+if(HF.cpt&&x.cpt!==HF.cpt)return false;if(HF.type&&histLabel(x)!==HF.type)return false;if(HF.cat&&x.cat!==HF.cat)return false;
 if(HF.du&&x.d<serial(HF.du))return false;if(HF.au&&x.d>serial(HF.au))return false;
-var a=Math.max(x.ent||0,x.sor||0);if(HF.min!==""&&a<parseFloat(HF.min))return false;
-if(HF.q&&(x.desc+" "+x.cat+" "+x.cpt+" "+x.type).toLowerCase().indexOf(HF.q.toLowerCase())<0)return false;return true;});
+var a=histMagnitude(x);if(HF.min!==""&&a<parseFloat(HF.min))return false;
+if(HF.q&&(x.desc+" "+x.cat+" "+x.cpt+" "+histLabel(x)).toLowerCase().indexOf(HF.q.toLowerCase())<0)return false;return true;});
 var ent=l.reduce(function(s,x){return s+(x.ent||0);},0),sor=l.reduce(function(s,x){return s+(x.sor||0);},0);
-$("hl").innerHTML='<div class="kv" style="font-size:12.5px"><span>'+l.length+' transaction(s)</span><span><b class="g">+'+money(ent)+'</b> · <b>−'+money(sor)+'</b></span></div>'+(l.slice(0,HF.max).map(histItem).join("")||'<div class="li">Aucune transaction.</div>');
+$("hl").innerHTML='<div class="kv" style="font-size:12.5px"><span>'+l.length+' transaction(s)</span><span><b class="g">Entrées '+money(ent)+'</b> · <b>Sorties nettes '+money(sor)+'</b></span></div>'+(l.slice(0,HF.max).map(histItem).join("")||'<div class="li">Aucune transaction.</div>');
 }
 async function loadSaisies(){
 var a=await tbody("tblDepensesPerso"),b=await tbody("tblVirements");
@@ -699,11 +811,11 @@ objs(b).forEach(function(o,i){if(o["De (compte)"]==null)o["De (compte)"]=o["De"]
 SAISIES.sort(function(x,y){return (y.o["Date"]||0)-(x.o["Date"]||0);});
 }
 function mesSaisies(){
-$("hl").innerHTML=SAISIES.length?SAISIES.slice(0,80).map(function(s,k){var o=s.o;var t=s.kind==="Dépense"?o["Description"]+" · "+o["Catégorie"]+" · "+o["Compte"]:"Virement "+o["De (compte)"]+" → "+o["Vers (compte)"];
-return '<div class="li" data-act="editS" data-k="'+k+'"><div class="ic">'+(s.kind==="Dépense"?"🛒":"🔁")+'</div><div class="t"><b>'+esc(t)+'</b><span>'+fdate(o["Date"],true)+' · '+s.kind+'</span></div><div class="a">'+money(o["Montant"],true)+'</div></div>';}).join(""):'<div class="li">Aucune saisie.</div>';
+$("hl").innerHTML=SAISIES.length?SAISIES.slice(0,80).map(function(s,k){var o=s.o;var refund=s.kind==="Dépense"&&o["Montant"]<0;var t=s.kind==="Dépense"?o["Description"]+" · "+o["Catégorie"]+" · "+o["Compte"]:"Virement "+o["De (compte)"]+" → "+o["Vers (compte)"];
+return '<div class="li" data-act="editS" data-k="'+k+'"><div class="ic">'+(s.kind==="Dépense"?"🛒":"🔁")+'</div><div class="t"><b>'+esc(t)+'</b><span>'+fdate(o["Date"],true)+' · '+(refund?'Remboursement':s.kind)+'</span></div><div class="a">'+(refund?'+'+money(Math.abs(o["Montant"]),true):money(o["Montant"],true))+'</div></div>';}).join(""):'<div class="li">Aucune saisie.</div>';
 }
 function editS(k){
-var s=SAISIES[k];var o=s.o;var dep=s.kind==="Dépense";
+var s=SAISIES[k];var o=s.o;var dep=s.kind==="Dépense";if(dep&&rfNoteOf(o).includes("rf-of#")){openModal(sheetHead("Remboursement")+'<div class="card pad"><b>'+esc(o["Description"])+'</b><p class="sub">Montant reçu : '+money(Math.abs(o["Montant"]),true)+'. Pour le corriger, annule ce remboursement et enregistre-le de nouveau depuis la dépense d’origine.</p><button class="btn bad" data-act="delS" data-k="'+k+'">Annuler ce remboursement</button></div>');return;}
 var iso=isNum(o["Date"])?sd(o["Date"]).toISOString().slice(0,10):todayIso();
 var sel=function(id,l,v){return '<select id="'+id+'">'+l.map(function(x){return '<option'+(x===v?" selected":"")+'>'+esc(x)+'</option>';}).join("")+'</select>';};
 var h=sheetHead("Modifier une saisie")+'<div class="card pad"><label for="e-m">Montant ($)</label><input id="e-m" type="number" step="0.01" inputmode="decimal" value="'+esc(o["Montant"])+'"><label for="e-d">Date</label><input id="e-d" type="date" value="'+iso+'">';
@@ -716,13 +828,13 @@ async function saveS(k){
 var s=SAISIES[k],dep=s.kind==="Dépense";var m=parseFloat($("e-m").value);if(!(m>0)){toast("Montant invalide.");return;}
 var v={"Date":serial($("e-d").value),"Montant":m};
 if(dep){v["Description"]=$("e-s").value;v["Catégorie"]=$("e-k").value;v["Compte"]=$("e-c").value;}else{v["De (compte)"]=$("e-f").value;v["Vers (compte)"]=$("e-t").value;if(v["De (compte)"]===v["Vers (compte)"]){toast("Choisis deux comptes différents.");return;}}
-try{var info=await tinfo(s.t);await patchRow(info,s.row,v);log("Modification "+s.t+" ligne "+s.row);closeModal();toast("Modifié.");await loadAll(true);SAISIES=null;rHisto();}catch(e){toast(e.message);}
+try{var info=await tinfo(s.t);if(dep){var z=await rfReadSaved(s);if(rfProtected(z,z.values[s.i]))throw new Error("Transaction liée à un remboursement. Annule d’abord le remboursement pour modifier la dépense.");info=z.info;}await patchRow(info,s.row,v);log("Modification "+s.t+" ligne "+s.row);closeModal();toast("Modifié.");await loadAll(true);SAISIES=null;rHisto();}catch(e){toast(e.message);}
 }
 async function delS(k){
 var s=SAISIES[k];
-if(!confirm("Supprimer définitivement cette saisie ?\n"+s.kind+" de "+money(s.o["Montant"],true)+" du "+fdate(s.o["Date"],true)))return;
+if(!confirm((s.kind==="Dépense"&&s.o["Montant"]<0?"Annuler ce remboursement ? Le solde et le budget seront recalculés.":"Supprimer définitivement cette saisie ?")+"\n"+s.kind+" de "+money(Math.abs(s.o["Montant"]),true)+" du "+fdate(s.o["Date"],true)))return;
 var v=s.kind==="Dépense"?{"Date":"","Description":"","Catégorie":"","Montant":"","Compte":"","Note":""}:{"Date":"","De (compte)":"","Vers (compte)":"","Montant":"","Note":""};
-try{var info=await tinfo(s.t);await patchRow(info,s.row,v);log("Suppression "+s.t+" ligne "+s.row);closeModal();toast("Supprimé.");await loadAll(true);SAISIES=null;rHisto();}catch(e){toast(e.message);}
+try{var info=await tinfo(s.t);if(s.kind==="Dépense"){var z=await rfReadSaved(s);if(rfHasRefunds(z,z.values[s.i]))throw new Error("Annule d’abord les remboursements liés à cette dépense.");info=z.info;}await patchRow(info,s.row,v);log("Suppression "+s.t+" ligne "+s.row);closeModal();toast("Supprimé.");await loadAll(true);SAISIES=null;rHisto();}catch(e){toast(e.message);}
 }
 function tbl(t,cols,hd){
 if(!Array.isArray(t))return '<div class="sub">Non disponible.</div>';
@@ -815,6 +927,10 @@ case "form":if(saving)break;FKEY=g("k");FPRE={};CURTOK=tok();rAjouter();break;
 case "submit":submit();break;
 case "hmode":HF.mode=g("k");rHisto();break;
 case "hmore":if(HF.mode==="all"&&HIST){HF.max+=60;hList();}break;
+case "rfOpen":rfOpen(+g("k"),g("hx"));break;
+case "rfPick":rfPick(+g("k"));break;
+case "rfSave":rfSave();break;
+case "rfMine":closeModal();HF.mode="mine";goTab("histo");break;
 case "hxOpen":hxOpen(+g("k"),g("hx"));break;
 case "hxPick":hxPick(+g("k"));break;
 case "hxBack":hxListView();break;
