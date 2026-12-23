@@ -111,6 +111,27 @@ header{margin-left:-210px;padding-left:226px}
 .toast{bottom:30px}
 }
 @media(max-width:899px){.row4{display:grid;grid-template-columns:1fr 1fr;gap:10px}}
+
+.home-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;background:#e4e9f2;border-radius:16px;padding:5px;margin:0 0 14px}
+.home-nav button{min-width:0;cursor:pointer;border:0;background:transparent;color:var(--navy);border-radius:11px;padding:10px 4px;font-size:12px;font-weight:650;line-height:1.25;min-height:42px}
+.home-nav button.on{background:var(--navy);color:#fff;box-shadow:0 2px 6px #16325c22}
+.home-nav button:focus-visible,.home-shortcut:focus-visible{outline:3px solid var(--navy2);outline-offset:2px}
+.home-shortcuts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.home-shortcut{border:0;text-align:left;cursor:pointer;background:#fff;color:var(--ink);border-radius:16px;box-shadow:0 1px 3px #0001;padding:14px;min-width:0}
+.home-shortcut .l{display:block;color:var(--mut);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.25px}
+.home-shortcut .v{display:block;font-weight:800;font-size:22px;overflow-wrap:anywhere;margin:5px 0}
+.home-shortcut .s{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--navy)}
+.year-hero{background:linear-gradient(135deg,var(--navy),var(--navy2));color:white;border-radius:18px;padding:16px;margin-bottom:10px;box-shadow:0 4px 14px #16325c22}
+.year-hero .l{font-size:12px;opacity:.85;font-weight:700}
+.year-hero .v{font-size:34px;font-weight:800;margin:6px 0;overflow-wrap:anywhere}
+.year-hero .s{font-size:12px;opacity:.85}
+.year-detail .kv{align-items:baseline}
+.year-detail .kv span{min-width:0;flex:1}
+.year-detail .kv b{flex:none;text-align:right}
+.year-total{color:var(--navy);font-weight:800;background:#e8eef8;border-radius:10px;margin:5px 0;padding:12px}
+.home-content h2:first-child{margin-top:0}
+@media(max-width:899px){.home-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.home-shortcut .v{font-size:19px}}
+@media(max-width:350px){.home-nav button{font-size:11px}.home-shortcut .v{font-size:16px}}
 </style>
 </head>
 <body>
@@ -150,10 +171,10 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.3.0";
+var VERSION="2.4.0";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
-var D=null,HIST=null,SAISIES=null,TAB="accueil",loading=false,saving=false;
+var D=null,HIST=null,SAISIES=null,TAB="accueil",HOME="overview",loading=false,saving=false;
 function $(i){return document.getElementById(i);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
@@ -290,7 +311,7 @@ return {row:row,idx:i};
 }
 var NAMES=[["kpi","names/app_KPI/range?$select=values"],["vue","names/app_Vue/range?$select=values"],["fin","names/app_Financements/range?$select=values"],["evt","names/app_Evenements/range?$select=values"],["alr","names/app_Alertes/range?$select=values"],["pay","names/app_APayer/range?$select=values"],["cmp","names/app_Compo/range?$select=values"],["bud","tables('tblBudgetPerso')/range?$select=values"],["pat","names/app_Patrimoine/range?$select=text"],["prj","names/app_ProjectionMois/range?$select=text"],["ann","names/app_PersoMonAnnee/range?$select=text"],["pro","names/app_Cartes/range?$select=text"],["ann2","names/app_MonAnnee/range?$select=text"]];
 async function loadAll(force){
-if(loading||saving)return;loading=true;$("bref").textContent="…";
+if(loading||saving)return;loading=true;var loadFile=FILE;$("bref").textContent="…";
 var cached=LS.getItem("cache212");
 if(!force&&cached&&!D){try{var c=JSON.parse(cached);D=parse(c.raw);$("maj").textContent="données de "+new Date(c.t).toLocaleTimeString("fr-CA",{hour:"2-digit",minute:"2-digit"});render();}catch(e){}}
 if(!D)say("Excel se réveille, un instant…");
@@ -300,6 +321,9 @@ var out=await batch(NAMES.map(function(n){return {url:WB("/"+n[1])};}));
 var raw={},fails=[];
 out.forEach(function(o,i){if(o.ok)raw[NAMES[i][0]]=o.body;else fails.push(NAMES[i][0]);});
 if(fails.length>=7)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
+if(FILE!==loadFile)return;
+raw.yearProjection=await readYearProjection();
+if(FILE!==loadFile)return;
 D=parse(raw);D._fails=fails;
 try{alrRefresh(raw,D);}catch(e){console.warn("Préférences alertes",e);}
 try{LS.setItem("cache212",JSON.stringify({t:Date.now(),raw:raw}));}catch(e){}
@@ -307,11 +331,78 @@ $("maj").textContent="à jour "+new Date().toLocaleTimeString("fr-CA",{hour:"2-d
 say(fails.length?"Certaines données n'ont pas pu être lues : "+fails.join(", ")+".":"",fails.length?"w":"");
 HIST=null;SAISIES=null;
 render();
-}catch(e){say(e.message,"e");}
-loading=false;$("bref").textContent="↻";
+}catch(e){say(e.message,"e");}finally{loading=false;$("bref").textContent="↻";}
 }
+
+// Projection annuelle : Excel est la source de vérité. Lecture seule, repérage par libellés
+// plutôt que par adresse, pour suivre les déplacements du bloc sur le tableau de bord.
+function yrNorm(v){return String(v==null?"":v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[’‘ʼ]/g,"'").replace(/\s+/g," ").trim().toLowerCase();}
+function yrNumber(v){return typeof v==="number"&&Number.isFinite(v);}
+function yrYear(v){var s=String(v==null?"":v).trim();return /^\d{4}$/.test(s)&&+s>=1900&&+s<=2200?+s:null;}
+function findYearProjection(raw,sheet){
+var rows=raw&&raw.values;
+if(!Array.isArray(rows))return {status:"error",sheet:sheet};
+var title=/ou je serai a la fin de l[' ]annee/;
+var end=/net prevu en fin d[' ]annee/;
+var labels=[/net prevu en fin (?:du|de) mois courant/,/net du pro prevu.*mois suivants/,/depenses courantes prevues.*mois suivants/,/factures fixes.*mois suivants/,/paiements? de dettes? prevus?.*mois suivants/,/autres revenus.*(?:futur|mois suivants)/];
+var found=[];
+for(var i=0;i<rows.length;i++){
+var row=rows[i];if(!Array.isArray(row))continue;
+for(var c=0;c<row.length;c++)if(title.test(yrNorm(row[c])))found.push([i,c]);
+}
+if(!found.length)return {status:"missing",sheet:sheet};
+if(found.length!==1)return {status:"invalid",sheet:sheet};
+var r0=found[0][0],c0=found[0][1],year=null,detail=[],last=null;
+for(var r=r0+1;r<Math.min(rows.length,r0+24);r++){
+var cells=rows[r];if(!Array.isArray(cells))continue;
+var label=yrNorm(cells[c0]);
+if(/annee a projeter/.test(label)){
+ var candidates=cells.slice(c0+1).map(yrYear).filter(function(v){return v!==null;});
+ if(candidates.length===1)year=candidates[0];
+}
+if(end.test(label)){last={row:cells,label:cells[c0]};break;}
+var k=labels.findIndex(function(x){return x.test(label);});
+if(k>=0)detail.push({key:k,row:cells,label:cells[c0]});
+}
+if(!year||!last||detail.length!==labels.length||detail.some(function(d,i){return d.key!==i;}))return {status:"invalid",sheet:sheet};
+var cols=[];
+for(var v=c0+1;v<last.row.length;v++){
+if(yrNumber(last.row[v])&&detail.every(function(d){return yrNumber(d.row[v]);}))cols.push(v);
+}
+if(cols.length!==1)return {status:"invalid",sheet:sheet};
+var col=cols[0];
+return {status:"ok",sheet:sheet,year:year,total:last.row[col],rows:detail.map(function(d){return {label:String(d.label),amount:d.row[col]};})};
+}
+async function readYearProjection(){
+var sheets=["Tableau_de_bord_perso","Tableau_de_bord"],error=false;
+for(var i=0;i<sheets.length;i++){
+ try{
+  var base=WB("/worksheets('"+q(sheets[i])+"')");
+  var range;
+  try{range=await gfetch(base+"/usedRange(valuesOnly=true)?$select=values");}
+  catch(e){range=await gfetch(base+"/range(address='A1:AZ300')?$select=values");}
+  var p=findYearProjection(range,sheets[i]);
+  if(p.status==="ok"||p.status==="invalid")return p;
+  if(p.status==="error")error=true;
+ }catch(e){error=true;console.warn("Projection annuelle : lecture indisponible",sheets[i]);}
+}
+return {status:error?"error":"missing"};
+}
+function yearReady(p){return !!(p&&p.status==="ok"&&yrYear(p.year)&&yrNumber(p.total)&&Array.isArray(p.rows)&&p.rows.length===6&&p.rows.every(function(d){return typeof d.label==="string"&&yrNumber(d.amount);}));}
+function yearUnavailable(p){
+if(!p)return "Actualise pour charger la projection annuelle depuis Excel.";
+if(p.status==="error")return "Lecture de la projection annuelle impossible. Actualise et vérifie la connexion à Excel.";
+if(p.status==="invalid")return "Le bloc a été repéré, mais son année ou ses montants sont incomplets ou non reconnus. Vérifie les calculs dans Excel, puis actualise.";
+return "Le bloc « Où je serai à la fin de l’année » est introuvable dans les tableaux de bord Excel. Vérifie que le nouveau classeur est enregistré sur OneDrive, puis actualise.";
+}
+function yearHtml(){
+var p=D.yearProjection;
+if(!yearReady(p))return '<h2>Projection de fin d’année</h2><div class="card pad"><div class="msg w">'+esc(yearUnavailable(p))+'</div><div class="sp"></div><button class="btn sec" data-act="refresh">Actualiser Excel</button></div>';
+return '<h2>Projection de fin d’année</h2><div class="year-hero"><div class="l">Net prévu au 31 décembre '+p.year+'</div><div class="v" style="'+(p.total<0?'color:#ffb4a8':'')+'">'+money(p.total,true)+'</div><div class="s">Année sélectionnée dans Excel : '+p.year+'</div></div><div class="card year-detail">'+p.rows.map(function(r){return '<div class="kv"><span>'+esc(r.label)+'</span><b>'+money(r.amount,true)+'</b></div>';}).join("")+'<div class="kv year-total"><span>NET PRÉVU EN FIN D’ANNÉE</span><b class="'+cls(p.total)+'">'+money(p.total,true)+'</b></div></div><div class="sub" style="margin:9px 4px">Source : '+esc(p.sheet)+'. Pour changer l’année, sélectionne-la dans Excel, enregistre, puis actualise l’appli. Les montants ne sont pas recalculés ici.</div>';
+}
+
 function parse(raw){
-var d={};var K={};(raw.kpi?objs(raw.kpi.values):[]).forEach(function(o){K[o["Clé"]]=o["Valeur"];});d.K=K;
+var d={yearProjection:raw.yearProjection||null};var K={};(raw.kpi?objs(raw.kpi.values):[]).forEach(function(o){K[o["Clé"]]=o["Valeur"];});d.K=K;
 d.vue=(raw.vue?objs(raw.vue.values):[]).filter(function(o){return o["Compte"]!=="";});
 d.fin=(raw.fin?objs(raw.fin.values):[]).filter(function(o){return o["Regroupement"]!==""&&o["Regroupement"]!=null;});
 d.evt=(raw.evt?objs(raw.evt.values):[]).filter(function(o){return isNum(o["Date"]);});
@@ -387,7 +478,16 @@ async function confirmPay(key){if(saving||loading)return toast("Actualisation en
  try{log("Échéance confirmée : "+p["Dette"]+" · "+fdate(p["Échéance"],true));}catch(e){}
  HIST=null;SAISIES=null;closeModal();toast("Paiement confirmé dans Excel.");saving=false;await loadAll(true);
  }catch(e){toast(e.message);}finally{saving=false;if(b)b.disabled=false;}}
-function rAccueil(){
+var HOME_SECTIONS=[["overview","Aperçu"],["actions","Actions et échéances"],["accounts","Comptes"],["debts","Cartes et dettes"],["budget","Budget"],["projection","Projections"]];
+function goHome(k){
+if(!HOME_SECTIONS.some(function(s){return s[0]===k;}))return;
+HOME=k;if(TAB!=="accueil"){goTab("accueil");return;}
+window.scrollTo(0,0);if(D)rAccueil();
+}
+function homeNav(){
+return '<div class="home-nav" role="group" aria-label="Sections du tableau de bord">'+HOME_SECTIONS.map(function(s){return '<button type="button" class="'+(HOME===s[0]?'on':'')+'" aria-pressed="'+(HOME===s[0])+'" data-act="homeSection" data-k="'+s[0]+'">'+esc(s[1])+'</button>';}).join("")+'</div>';
+}
+function homeOverview(){
 var K=D.K,h="";
 var dispo=K.disponible;
 h+='<div class="hero" data-act="compo" data-k="disponible"><div class="l">Argent réellement disponible</div><div class="v" style="'+(dispo<0?"color:#ffb4a8":"")+'">'+money(dispo)+'</div><div class="s">Liquidités '+money(K.liquidites)+' − cartes '+money(K.cartes)+' − obligations du mois '+money(K.oblig_mois)+'.<br>Les sommes réservées ('+money(K.reserve)+') sont déjà exclues.</div></div>';
@@ -398,22 +498,42 @@ h+=kpi("Dettes et cartes",K.dettes_total,"Cartes "+money(K.cartes)+" · Financem
 h+=kpi("Disponible projeté fin de mois",fm,"Revenus à venir "+money(K.revenus_a_venir),"fin_mois",fm<0?"r":(fm<K.oblig_mois?"w":"g"));
 h+=kpi("Encaissements attendus",K.encaissements,"Dont sous 30 jours : "+money(K.encaissements_30j),"encaissements","");
 h+='</div>';
-h+='<div class="grid2"><div>';
-h+='<h2>Actions prioritaires</h2><div class="card">';
-h+=alrHtml();
-h+='</div>';
+
+var p=D.yearProjection,yr=yearReady(p);
+var state=alrState(),count=alrItems(D).filter(function(x){return !alrActive(state.get(x.key),Date.now());}).length;
+h+='<div class="home-shortcuts"><button type="button" class="home-shortcut" data-act="homeSection" data-k="projection"><span class="l">Net prévu fin '+(yr?p.year:"d’année")+'</span><span class="v '+(yr?cls(p.total):"")+'">'+(yr?money(p.total):"—")+'</span><span class="s">'+(yr?'Détail de la projection':'Voir la projection')+' <span aria-hidden="true">›</span></span></button>';
+h+='<button type="button" class="home-shortcut" data-act="homeSection" data-k="actions"><span class="l">Actions prioritaires</span><span class="v">'+(D.payOK?count:count+' +')+'</span><span class="s">Voir les actions et échéances <span aria-hidden="true">›</span></span></button></div>';
+return h;
+}
+function rAccueil(){
+var K=D.K,h=homeNav()+'<div class="home-content">';
+switch(HOME){
+case "actions":
+h+='<div class="grid2"><div><h2>Actions prioritaires</h2><div class="card">'+alrHtml()+'</div></div><div><h2>Prochains mouvements</h2><div class="card">'+evtHtml(12)+'</div></div></div>';
+break;
+case "accounts":
 h+='<h2>Mes comptes <small>Total liquidités '+money(K.liquidites)+'</small></h2><div class="card">';
 var cp=D.vue.filter(function(v){return v["Groupe"]!=="Cartes de crédit";});
 h+=cp.map(function(v){return '<div class="li" data-act="fiche" data-c="'+esc(v["Compte"])+'"><div class="ic">'+(ICONS[v["Type"]]||"🏦")+'</div><div class="t"><b>'+esc(v["Compte"])+'</b><span>'+esc(v["Type"])+' · '+esc(v["Portée"])+'</span></div><div class="a">'+money(v["Solde actuel"],true)+'</div></div>';}).join("")||'<div class="li">Aucun compte.</div>';
 h+='</div><div class="sub" style="margin:6px 4px">Personnelles '+money(K.liquidites_perso)+' · Professionnelles '+money(K.liquidites_pro)+' dont '+money(K.reserve)+' réservés. Soldes calculés par le classeur, pas synchronisés avec la banque.</div>';
-h+='<h2>Mes cartes et financements</h2>';
-h+=D.vue.filter(function(v){return v["Groupe"]==="Cartes de crédit";}).map(carteHtml).join("");
-h+=D.fin.filter(function(f){return isNum(f["Solde"])&&f["Solde"]>0.005;}).map(finHtml).join("");
-h+='</div><div>';
+
+break;
+case "debts":
+h+='<h2>Mes cartes et financements <small>Total dû '+money(K.dettes_total)+'</small></h2>';
+var debts=D.vue.filter(function(v){return v["Groupe"]==="Cartes de crédit";}).map(carteHtml).concat(D.fin.filter(function(f){return isNum(f["Solde"])&&f["Solde"]>0.005;}).map(finHtml));
+h+=debts.length?'<div class="grid2">'+debts.join("")+'</div>':'<div class="card pad sub">Aucune carte ou dette en cours.</div>';
+break;
+case "budget":
 h+='<h2>Budget personnel <small>'+(isNum(K.budget_pct)?pct(K.budget_pct)+" consommé":"")+'</small></h2><div class="card pad">'+budHtml()+'</div>';
-h+='<h2>Prochains mouvements</h2><div class="card">'+evtHtml(12)+'</div>';
-h+='</div></div>';
-$("v-accueil").innerHTML=h;
+break;
+case "projection":
+h+=yearHtml();
+h+='<h2>Projection de fin de mois</h2><div class="card">'+kvT(D.t.prj)+'</div>';
+h+='<h2>Mon année mois par mois</h2><div class="card pad">'+tbl(D.t.ann,[0,1,2,6,7],["Mois","Base","Revenus","Perso","Reste"])+'</div>';
+break;
+default:h+=homeOverview();
+}
+$("v-accueil").innerHTML=h+'</div>';
 }
 function kpi(l,v,s,k,c){return '<div class="kpi '+c+'" data-act="compo" data-k="'+k+'"><div class="l">'+esc(l)+'</div><div class="v '+(c==="r"?"r":"")+'">'+money(v)+'</div><div class="s">'+esc(s)+'</div></div>';}
 function carteHtml(v){
@@ -895,11 +1015,11 @@ $("resFichiers").innerHTML=h||'<div class="li">Aucun fichier Excel ni dossier ic
 }catch(e){say(e.message,"e");}
 }
 function pick(id,nom){if(!id){say("Aucun fichier sélectionné.","e");return;}
-FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};LS.removeItem("cache212");
+FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};HOME="overview";LS.removeItem("cache212");
 LS.setItem("fileId",id);LS.setItem("fileName",nom||id);$("choixFichier").classList.add("hide");startApp();}
 document.addEventListener("click",function(ev){
 var t=ev.target.closest("[data-act],[data-tab]");if(!t)return;
-if(t.hasAttribute("data-tab")){goTab(t.getAttribute("data-tab"));return;}
+if(t.hasAttribute("data-tab")){if(t.getAttribute("data-tab")==="accueil")HOME="overview";goTab(t.getAttribute("data-tab"));return;}
 var a=t.getAttribute("data-act"),g=function(k){return t.getAttribute("data-"+k);};
 if(ev.target===$("modal")){closeModal();return;}
 switch(a){
@@ -908,6 +1028,7 @@ case "saveClient":saveClient();break;
 case "browse":browse(g("i")||undefined);break;
 case "clic":var x=LISTE[+g("i")];if(x.folder)browse(x.id);else pick(x.id,x.name);break;
 case "pickId":var v=$("fid").value.trim();if(!v)say("Colle l'ID du fichier.","e");else pick(v,"Fichier (ID)");break;
+case "homeSection":goHome(g("k"));break;
 case "compo":compo(g("k"));break;
 case "closeModal":closeModal();break;
 case "fiche":ficheCompte(g("c"));break;
