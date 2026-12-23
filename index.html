@@ -112,7 +112,7 @@ header{margin-left:-210px;padding-left:226px}
 }
 @media(max-width:899px){.row4{display:grid;grid-template-columns:1fr 1fr;gap:10px}}
 
-.home-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;background:#e4e9f2;border-radius:16px;padding:5px;margin:0 0 14px}
+.home-nav{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:5px;background:#e4e9f2;border-radius:16px;padding:5px;margin:0 0 14px}
 .home-nav button{min-width:0;cursor:pointer;border:0;background:transparent;color:var(--navy);border-radius:11px;padding:10px 4px;font-size:12px;font-weight:650;line-height:1.25;min-height:42px}
 .home-nav button.on{background:var(--navy);color:#fff;box-shadow:0 2px 6px #16325c22}
 .home-nav button:focus-visible,.home-shortcut:focus-visible{outline:3px solid var(--navy2);outline-offset:2px}
@@ -198,7 +198,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.6.1";
+var VERSION="2.7.0";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",HOME="overview",loading=false,saving=false;
@@ -350,7 +350,7 @@ out.forEach(function(o,i){if(o.ok)raw[NAMES[i][0]]=o.body;else fails.push(NAMES[
 if(fails.length>=7)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
 if(FILE!==loadFile)return;
 raw.period=await readPeriod(loadFile);
-var annual=await readAnnualData();
+var annual=await readAnnualData(raw.period);
 raw.yearProjection=annual.projection;raw.yearProjections=annual.list;raw.yearNotice=annual.notice;
 if(FILE!==loadFile)return;
 D=parse(raw);D._fails=fails;
@@ -549,6 +549,8 @@ function yearReady(p){return !!(p&&(p.status==="ok"||p.status==="partial")&&yrNu
 function yearUnavailable(p){
  if(!p)return "Actualise pour charger la projection annuelle depuis Excel.";
  if(p.status==="error")return "Lecture de la projection annuelle impossible. Actualise et vérifie la connexion à Excel.";
+ if(p.status==="outside")return p.reason||"Cette année figure dans Excel, mais aucune projection de fin d’année n’est calculée pour la période actuelle.";
+ if(p.status==="blank")return "Le total de cette année est vide dans Excel. Vérifie la période et les données de projection.";
  if(p.status==="invalid")return p.reason||"Le bloc a été repéré, mais ses montants ne sont pas reconnus. Actualise pour refaire la lecture.";
  return "Le bloc « Où je serai à la fin de l’année » est introuvable dans les tableaux de bord Excel. Vérifie que le nouveau classeur est enregistré sur OneDrive, puis actualise.";
 }
@@ -562,7 +564,7 @@ function annualTable(raw,source){
  function header(c){return yrNorm(cell(0,c)||textCell(0,c));}
  var checks=[/^annee$/, /^net (?:prevu en )?fin (?:du|de) mois courant/, /^net du pro prevu/, /^depenses courantes/, /^factures fixes/, /^(?:paiements? de )?dettes/, /^autres revenus (?:futurs|dates)/, /^net prevu (?:en )?fin d[' ]annee/];
  if(!checks.every(function(re,i){return re.test(header(i));}))return [];
- var labels=["Net prévu en fin du mois courant","+ Net du pro prévu, mois suivants","− Dépenses courantes prévues, mois suivants","− Factures fixes prévues, mois suivants","− Paiements de dettes prévus, mois suivants","+ Autres revenus datés dans le futur"];
+ var labels=["Net prévu en fin du mois courant","+ Net du pro prévu, mois suivants (après impôt)","− Dépenses courantes prévues, mois suivants","− Factures fixes prévues, mois suivants","− Paiements de dettes prévus, mois suivants","+ Autres revenus datés dans le futur"];
  function amt(r,c){
   var v=cell(r,c),n=yrAmount(v);
   if(n!==null)return n;
@@ -576,7 +578,9 @@ function annualTable(raw,source){
   if(seen.has(year))return [];
   seen.add(year);
   var total=amt(r,7),details=labels.map(function(l,i){return {label:l,amount:amt(r,i+1)};});
-  var status=total===null?"invalid":details.some(function(d){return d.amount===null;})?"partial":"ok";
+  function blank(c){return [cell(r,c),textCell(r,c)].every(function(v){return v==null||String(v).trim()==="";});}
+  var invalidDetail=details.some(function(d,i){return d.amount===null&&!blank(i+1);});
+  var status=total===null?(blank(7)&&!invalidDetail?"blank":"invalid"):details.some(function(d){return d.amount===null;})?"partial":"ok";
   results.push({status:status,year:year,total:total,rows:details,sheet:"app_FinAnnee",source:source||"Plage nommée",reason:status==="invalid"?"Le total de "+year+" est vide, en erreur ou non numérique dans la plage app_FinAnnee.":status==="partial"?"Certains montants de détail ne sont pas disponibles dans Excel.":null});
  }
  return results.sort(function(a,b){return a.year-b.year;});
@@ -643,7 +647,7 @@ async function extendAnnualData(raw,named,url){
  return {list:list,notice:null};
 }
 
-async function readAnnualData(){
+async function readAnnualData(period){
  var named=[],notice=null;
  try{
   var url=WB("/names/app_FinAnnee/range"),raw;
@@ -656,6 +660,23 @@ async function readAnnualData(){
   }
  }catch(e){console.warn("Projection annuelle : plage nommée indisponible");}
  if(named.length){
+  // ListeAnnees is the workbook's dropdown. Do not invent a range of years.
+  try{
+   var yearRange=await gfetch(WB("/names/ListeAnnees/range?$select=values"));
+   if(Array.isArray(yearRange&&yearRange.values)){
+    var known=new Set(named.map(function(p){return p.year;}));
+    yearRange.values.forEach(function(row){
+     var y=yrYear(Array.isArray(row)?row[0]:null);
+     if(y!==null&&!known.has(y)){known.add(y);named.push({year:y,status:"outside",total:null,rows:[],source:"ListeAnnees",reason:"Année disponible dans le sélecteur Excel, mais sans ligne de projection calculée dans app_FinAnnee."});}
+    });
+   }
+  }catch(e){/* Older workbook: retain all years actually returned by app_FinAnnee. */}
+  named.sort(function(a,b){return a.year-b.year;});
+  named.forEach(function(p){
+   if(p.status==="blank"&&period&&period.status==="ok"&&(String(p.year)<period.start.slice(0,4)||String(p.year)+"-12">period.end.slice(0,7))){
+    p.status="outside";p.reason="La période Excel ne couvre pas la fin de cette année. Modifie la période si nécessaire.";
+   }
+  });
   var prefer=annualPref();
   if(!named.some(function(p){return p.year===prefer;})){
    // On a first visit, follow the workbook's selected year when available.
@@ -686,7 +707,7 @@ function selectAnnualYear(year){
 function annualSelect(p){
  var list=D.yearProjections||[];
  if(!list.length)return "";
- return '<div class="annual-picker"><label for="annual-year">Année à projeter</label><select id="annual-year" aria-label="Année à projeter">'+list.map(function(x){return '<option value="'+x.year+'"'+(p&&p.year===x.year?' selected':'')+'>'+x.year+'</option>';}).join("")+'</select></div>';
+ return '<div class="annual-picker"><label for="annual-year">Année à projeter</label><select id="annual-year" aria-label="Année à projeter">'+list.map(function(x){return '<option value="'+x.year+'"'+(p&&p.year===x.year?' selected':'')+'>'+x.year+(x.status==="outside"?" (sans projection)":"")+'</option>';}).join("")+'</select></div>';
 }
 
 // The workbook owns the planning interval (Tableau_de_bord!B3 and D3).
@@ -837,7 +858,7 @@ function yearHtml(){
  var p=activeProjection(),list=D.yearProjections||[],source=p&&p.sheet?'<div class="sub" style="margin:9px 4px">Source Excel : '+esc(p.sheet)+(p.source?' · '+esc(p.source):'')+'.</div>':'';
  var h='<h2>Projection de fin d’année</h2>'+annualSelect(p);
  if(D.yearNotice)h+='<div class="msg w" style="margin-bottom:10px">'+esc(D.yearNotice)+'</div>';
- if(!yearReady(p))return h+'<div class="card pad"><div class="msg w">'+esc(yearUnavailable(p))+'</div>'+source+'<div class="sp"></div><button class="btn sec" data-act="refresh">Actualiser Excel</button></div>';
+ if(!yearReady(p))return h+'<div class="card pad"><div class="msg '+(p&&p.status==="outside"?"i":"w")+'">'+esc(yearUnavailable(p))+'</div>'+source+'<div class="sp"></div><button class="btn sec" data-act="refresh">Actualiser Excel</button></div>';
  var year=yrYear(p.year);
  h+='<div class="year-hero"><div class="l">'+(year?'Net prévu au 31 décembre '+year:'Net prévu en fin d’année')+'</div><div class="v" style="'+(p.total<0?'color:#ffb4a8':'')+'">'+money(p.total,true)+'</div><div class="s">'+(year?'Projection '+year+' calculée dans Excel':'Année sélectionnée non reconnue')+'</div></div>';
  if(p.status==="partial")h+='<div class="msg w" style="margin-bottom:10px">'+esc(p.reason||"Détail incomplet.")+' Le total affiché est celui d’Excel.</div>';
@@ -922,7 +943,7 @@ async function confirmPay(key){if(saving||loading)return toast("Actualisation en
  try{log("Échéance confirmée : "+p["Dette"]+" · "+fdate(p["Échéance"],true));}catch(e){}
  HIST=null;SAISIES=null;closeModal();toast("Paiement confirmé dans Excel.");saving=false;await loadAll(true);
  }catch(e){toast(e.message);}finally{saving=false;if(b)b.disabled=false;}}
-var HOME_SECTIONS=[["overview","Aperçu"],["actions","Actions et échéances"],["accounts","Comptes et cartes"],["debts","Dettes"],["budget","Budget"],["projection","Projections"]];
+var HOME_SECTIONS=[["overview","Aperçu"],["actions","Actions et échéances"],["accounts","Comptes et cartes"],["debts","Dettes"],["budget","Budget"],["projection","Projections"],["fiscal","Fiscalité et réserves"],["income","Revenus par source"],["work","Paramètres pro"]];
 function goHome(k){
 if(!HOME_SECTIONS.some(function(s){return s[0]===k;}))return;
 HOME=k;if(TAB!=="accueil"){goTab("accueil");return;}
@@ -973,6 +994,9 @@ break;
 case "budget":
 h+='<h2>Budget personnel <small>'+(isNum(K.budget_pct)?pct(K.budget_pct)+" consommé":"")+'</small></h2><div class="card pad">'+budHtml()+'</div>';
 break;
+case "fiscal":h+=v27Section("fiscal");break;
+case "income":h+=v27Section("income");break;
+case "work":h+=v27Section("work");break;
 case "projection":
 h+=periodHtml();
 h+=yearHtml();
@@ -1127,7 +1151,7 @@ virement:{t:"Virement",icon:"🔁",f:[["m","Montant ($)","money"],["de","De","se
 revenu:{t:"Revenu reçu",icon:"🎁",f:[["m","Montant ($)","money"],["typ","Type","select","typsRev"],["desc","Description (facultatif)","text","Cadeau de Noël"],["cpt","Compte qui le reçoit","select","cptsNC"],["d","Date","date"]]},
 carte:{t:"Paiement de carte",icon:"💳",f:[["m","Montant ($)","money"],["de","Payé depuis","select","cptsNC"],["vers","Carte remboursée","select","cartes"],["d","Date","date"]]},
 pro:{t:"Dépense pro",icon:"💼",f:[["m","Montant TTC ($)","money"],["four","Fournisseur","text"],["desc","Description","text"],["cat","Catégorie","text","Logiciels"],["part","Part professionnelle (%)","number","100"],["cpt","Compte ou carte utilisé","select","cpts"],["d","Date de paiement","date"]]},
-encaiss:{t:"Encaissement ou revenu",icon:"💵",f:[["src","Source","select","sources"],["ref","Facture ou paie","datalist","refs"],["d","Date de réception","date"]]},
+encaiss:{t:"Encaissement ou revenu",icon:"💵",f:[["src","Source","select","sources"],["ref","Facture ou paie","datalist","refs"],["d","Date de réception","date"],["reserve","Mis de côté réel ($) — facultatif, pigiste","money"]]},
 fisc:{t:"Paiement fiscal",icon:"🏛️",f:[["m","Montant ($)","money"],["org","Organisme","select","orgs"],["typ","Type de paiement","select","typs"],["an","Année d'imposition","number",String(new Date().getFullYear())],["d","Date du paiement","date"],["note","Référence ou note (facultatif)","text"]]}
 };
 var FKEY="depense",FPRE={},AUX={},CURTOK=tok();
@@ -1156,7 +1180,7 @@ else if(f[2]==="datalist"){h+=lab+'<input id="'+id+'" list="dl-'+f[0]+'" placeho
 else h+=lab+'<input id="'+id+'" type="'+(f[2]==="number"?"number":"text")+'" inputmode="'+(f[2]==="number"?"decimal":"text")+'" placeholder="'+esc(f[3]||"")+'" value="'+(v!=null?esc(v):(f[2]==="number"&&f[3]?esc(f[3]):""))+'">';
 });
 h+='<div class="sp"></div><div class="sp"></div><button class="btn" id="f-go" data-act="submit">Enregistrer</button>';
-if(FKEY==="encaiss")h+='<div class="sub" style="margin-top:8px">Les montants (brut, taxes, réserves) sont calculés par Excel à partir de la facture ou de la paie choisie.</div>';
+if(FKEY==="encaiss")h+='<div class="sub" style="margin-top:8px">Les montants (brut, taxes, réserves) sont calculés par Excel à partir de la facture ou de la paie choisie. Laisse « Mis de côté réel » vide pour conserver le fonctionnement Excel normal ; saisis 0 seulement si tu n’as réellement rien réservé.</div>';
 if(FKEY==="virement"||FKEY==="carte")h+='<div class="sub" style="margin-top:8px">Un virement ou un paiement de carte n\'est jamais compté comme une dépense.</div>';
 if(FKEY==="revenu")h+='<div class="sub" style="margin-top:8px">Pour un cadeau, une allocation, une vente, etc. Pour un remboursement d’achat, ouvre la dépense d’origine dans Historique et utilise « Rembourser ». Une paie ou une facture se saisit dans « Encaissement ou revenu ».</div>';
 h+='</div>';
@@ -1192,7 +1216,10 @@ r=await addRow("tblVirements","Date",{"Date":serial(d),"De (compte)":de,"Vers (c
 else if(k==="pro"){var vals={"Date de la dépense":serial(d),"Fournisseur":val("four").trim(),"Description":val("desc").trim()||val("four").trim(),"Catégorie":val("cat").trim(),"Fréquence":"Ponctuelle","Montant TTC":m,"Date de paiement":serial(d),"Part professionnelle":(parseFloat(val("part"))||100)/100,"Compte":val("cpt")};
 r=await addRow("tblDepenses","Date de la dépense",vals,{fp:["Date de la dépense","Fournisseur","Montant TTC"]});}
 else if(k==="encaiss"){if(!val("ref").trim()){toast("Choisis la facture ou la paie.");throw new Error("");}
-r=await addRow("tblEncaissements","Date de réception",{"Date de réception":serial(d),"Source":val("src"),"Référence facture ou paie":val("ref").trim()},{fp:["Source","Référence facture ou paie"]});}
+var receipt={"Date de réception":serial(d),"Source":val("src"),"Référence facture ou paie":val("ref").trim()};
+if($("f-reserve")&&$("f-reserve").validity&&$("f-reserve").validity.badInput)throw new Error("Montant de réserve invalide.");
+if(val("reserve").trim()==="")r=await addRow("tblEncaissements","Date de réception",receipt,{fp:["Source","Référence facture ou paie"]});
+else r=await v27AddReceipt(receipt,v27ValidMoney(val("reserve")));}
 else if(k==="fisc"){r=await addRow("tblPaiementsGouv","Date du paiement",{"Date du paiement":serial(d),"Organisme":val("org"),"Type de paiement":val("typ"),"Année d'imposition":parseInt(val("an"))||new Date().getFullYear(),"Montant":m,"Référence / note":CURTOK+(val("note")?" "+val("note"):"")},{token:CURTOK,tokenH:"Référence / note"});}
 if(r&&r.dup&&!r.saved){say("Cette saisie existe déjà dans le classeur : elle n'a pas été ajoutée une deuxième fois.","w");}
 else{toast(r&&r.dup?"Déjà enregistré (nouvelle tentative ignorée).":"✔ Enregistré (ligne "+r.row+")");}
@@ -1522,9 +1549,251 @@ $("resFichiers").innerHTML=h||'<div class="li">Aucun fichier Excel ni dossier ic
 }catch(e){say(e.message,"e");}
 }
 function pick(id,nom){if(PERIOD_WRITE)return toast("Enregistrement de la période en cours.");if(!id){say("Aucun fichier sélectionné.","e");return;}
-FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};HOME="overview";MONTH_OPEN.clear();PERIOD_EDIT=null;LS.removeItem("cache212");
+FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};V27_STATE=null;V27_VIEW={};V27_EDIT=null;HOME="overview";MONTH_OPEN.clear();PERIOD_EDIT=null;LS.removeItem("cache212");
 LS.setItem("fileId",id);LS.setItem("fileName",nom||id);$("choixFichier").classList.add("hide");startApp();}
+// v2.7 — additive Excel views. These reads are independent of the legacy refresh,
+// and there are no financial formulas in this module. Only entered inputs are written.
+var V27_STATE=null,V27_VIEW={},V27_EDIT=null,V27_OPEN_SEQ=0;
+var V27_RESERVE="Mis de côté réel (si différent du conseillé)";
+var V27_ENDPOINTS={
+ fiscal:{annual:"/worksheets('Provisions_annuelles')/usedRange(valuesOnly=true)?$select=values,text",schedule:"/worksheets('Tableau_de_bord')/range(address='J60:P80')?$select=values,text",receipts:"/tables('tblEncaissements')/range?$select=values,text",sources:"/tables('tblSources')/range?$select=values,text"},
+ income:{historical:"/tables('tblRevenusRecus')/range?$select=values,text",period:"/worksheets('Tableau_de_bord')/range(address='A45:G53')?$select=values,text"},
+ work:{sources:"/tables('tblSources')/range?$select=values,text",hours:"/tables('tblHoraires')/range?$select=values,text"}
+};
+function v27State(){if(!V27_STATE||V27_STATE.file!==FILE||V27_STATE.data!==D)V27_STATE={file:FILE,data:D,sections:{}};return V27_STATE;}
+function v27Reload(k){if(!D||!V27_ENDPOINTS[k]||saving)return;delete v27State().sections[k];if(TAB==="accueil"&&HOME===k)rAccueil();}
+function v27Section(k){
+ var st=v27State(),o=st.sections[k];
+ if(!o){o=st.sections[k]={pending:true,data:{}};var requests=V27_ENDPOINTS[k];
+  Promise.all(Object.keys(requests).map(function(key){
+   return Promise.resolve().then(function(){if(FILE!==st.file||D!==st.data)throw new Error("Fichier changé");return gfetch(WB(requests[key]));}).then(function(r){o.data[key]=r;},function(){o.data[key]=null;});
+  })).then(function(){o.pending=false;if(V27_STATE===st&&D===st.data&&FILE===st.file&&TAB==="accueil"&&HOME===k)rAccueil();});
+ }
+ var heading={fiscal:"Fiscalité et réserves",income:"Revenus par source",work:"Paramètres professionnels"}[k];
+ var h='<h2>'+heading+'</h2><div class="sub" style="margin:4px 0 10px">Données calculées directement dans Excel.</div>';
+ if(o.pending)return h+'<div class="card pad sub">Lecture des données Excel…</div>';
+ try{h+=k==="fiscal"?v27Fiscal(o.data):k==="income"?v27Income(o.data):v27Work(o.data);}
+ catch(e){console.warn("Lecture section",k,e);h+='<div class="card pad msg w">Structure Excel non reconnue. Les autres fonctions de l’application restent disponibles.</div>';}
+ return h+'<div class="sp"></div><button class="btn sec" data-act="v27Reload" data-k="'+k+'">Relire cette section dans Excel</button>';
+}
+function v27Grid(r){
+ if(!r||!Array.isArray(r.values)||!r.values.length||!Array.isArray(r.values[0]))return null;
+ return {values:r.values,text:Array.isArray(r.text)?r.text:[],headers:r.values[0]};
+}
+function v27Col(g,pattern){if(!g)return -1;return g.headers.findIndex(function(s){return pattern instanceof RegExp?pattern.test(yrNorm(s)):yrNorm(s)===yrNorm(pattern);});}
+function v27Val(g,i,c){return g&&c>=0&&g.values[i]?g.values[i][c]:null;}
+function v27Text(g,i,c){if(!g||c<0)return "—";var v=v27Val(g,i,c),t=g.text[i]&&g.text[i][c];if(v==null||v==="")return t==null||t===""?"—":String(t);return t==null||t===""?String(v):String(t);}
+function v27Money(g,i,c){var v=v27Val(g,i,c);if(v===""||v==null)return "—";return yrAmount(v)===null?String(v):money(yrAmount(v),true);}
+function v27Row(label,value){return '<div class="kv"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>';}
+function v27Missing(label){return '<div class="card pad sub">'+esc(label)+' — non disponible dans cette version du classeur.</div>';}
+function v27Date(v){var iso=periodIso(v);if(iso)return iso;var d=histDate(v);return d!==null&&d>0?sd(d).toISOString().slice(0,10):null;}
+function v27Select(id,label,opts,selected){return '<label for="'+id+'">'+esc(label)+'</label><select id="'+id+'">'+opts.map(function(x){return '<option value="'+esc(x[0])+'"'+(String(x[0])===String(selected)?' selected':'')+'>'+esc(x[1])+'</option>';}).join("")+'</select>';}
+function v27Table(rows,heads){return '<div class="monthly-scroll"><table class="monthly-table"><thead><tr>'+heads.map(function(x){return '<th>'+esc(x)+'</th>';}).join("")+'</tr></thead><tbody>'+rows.map(function(r){return '<tr>'+r.map(function(x){return '<td>'+esc(x)+'</td>';}).join("")+'</tr>';}).join("")+'</tbody></table></div>';}
+function v27Fiscal(o){
+ var h='',a=v27Grid(o.annual),ay=v27Col(a,"Année"),ar=v27Col(a,/^reserves prevues sur les paiements pigiste/),gap=v27Col(a,/^impot non couvert par les reserves/),fed=v27Col(a,/^solde federal estime/),qc=v27Col(a,/^solde quebec estime/),rapp=v27Col(a,/^rattrapage par paiement restant/),count=v27Col(a,/^paiements pigiste restants/);
+ var years=a&&ay>=0?a.values.slice(1).map(function(r,i){return {i:i+1,y:yrYear(r[ay])};}).filter(function(x){return x.y!==null;}):[];
+ if(years.length&&ar>=0&&gap>=0){
+  var y=years.find(function(x){return String(x.y)===V27_VIEW.fiscalYear;})||years.find(function(x){return x.y===new Date().getFullYear();})||years[0];V27_VIEW.fiscalYear=String(y.y);
+  h+='<div class="card pad">'+v27Select("v27-fisc-year","Année d’imposition",years.map(function(x){return [x.y,x.y];}),y.y)+'</div><div class="sp"></div>';
+  h+='<div class="hero"><div class="l">Impôt et cotisations non couverts · '+y.y+'</div><div class="v">'+esc(v27Money(a,y.i,gap))+'</div><div class="s">Estimation Excel : ce montant est déjà pris en compte dans la projection nette du classeur.</div></div><div class="card pad">';
+  [[fed,"Solde fédéral estimé"],[qc,"Solde Québec estimé (impôt et cotisations)"],[ar,"Réserves prévues sur les paiements pigiste de l’année"],[count,"Paiements restants avant échéance"],[rapp,"Rattrapage par paiement restant"]].forEach(function(x){if(x[0]>=0)h+=v27Row(x[1],x[0]===count?v27Text(a,y.i,x[0]):v27Money(a,y.i,x[0]));});
+  h+='<div class="sub">Les réserves annuelles prévues comprennent des paiements futurs : elles ne représentent pas uniquement l’argent déjà mis de côté.</div></div>';
+ }else h+=v27Missing("Estimations annuelles");
+ // Existing KPI and events unchanged, even on old workbooks.
+ h+='<h2>Compte professionnel et échéances</h2><div class="card pad">'+fiscHtml()+'</div>';
+ var sched=v27Grid(o.schedule);
+ if(sched){
+  var raw=sched.values,header=raw.findIndex(function(r){return yrNorm(r[0])==="paiement prevu le"&&yrNorm(r[1])==="travail de"&&yrNorm(r[2])==="recu (ht)"&&yrNorm(r[3])==="a reserver"&&yrNorm(r[5])==="rattrapage"&&/^(?:a laisser|a reserver)$/.test(yrNorm(r[6]));});
+  if(header>=0){
+   var rows=[];for(var i=header+1;i<raw.length;i++){var date=v27Date(raw[i][0]);if(!date)break;if(date>=todayIso())rows.push([v27Text(sched,i,0),v27Text(sched,i,1),v27Money(sched,i,2),v27Money(sched,i,3),v27Money(sched,i,5),v27Money(sched,i,6)]);}
+   h+='<h2>Prochains paiements pigiste</h2><div class="card pad">'+(rows.length?v27Table(rows,["Date","Travail de","Reçu HT","Réserve normale","Rattrapage","À réserver (total)"]):'<div class="sub">Aucun paiement futur dans le tableau Excel.</div>')+'<div class="sub" style="margin-top:8px">Le total « À réserver » est celui calculé par Excel. Aucun montant n’est soustrait une seconde fois.</div></div>';
+  }else h+=v27Missing("Détail des paiements pigiste");
+  var eh=raw.findIndex(function(r){return yrNorm(r[0])==="date"&&/^(quoi|libelle)$/.test(yrNorm(r[1]))&&r.some(function(v){return yrNorm(v)==="montant estime";});});
+  if(eh>=0){
+   var ec=raw[eh].findIndex(function(v){return yrNorm(v)==="montant estime";}),er=[];
+   for(var j=eh+1;j<raw.length;j++){if(!v27Date(raw[j][0]))break;er.push([v27Text(sched,j,0),v27Text(sched,j,1),v27Money(sched,j,ec)]);}
+   if(er.length)h+='<h2>Calendrier fiscal Excel</h2><div class="card pad">'+v27Table(er,["Date","Échéance estimée","Montant estimé"])+'</div>';
+  }
+ }else h+=v27Missing("Détail des paiements pigiste");
+ var g=v27Grid(o.receipts),s=v27Grid(o.sources),si=v27Col(s,"Source"),ti=v27Col(s,"Type");
+ var pig=s&&si>=0&&ti>=0?s.values.slice(1).filter(function(r){return yrNorm(r[ti])==="pigiste";}).map(function(r){return r[si];}):[];
+ var dc=v27Col(g,"Date de réception"),sc=v27Col(g,"Source"),ref=v27Col(g,"Référence facture ou paie"),real=v27Col(g,V27_RESERVE),normal=v27Col(g,"Total conseillé"),actual=v27Col(g,"Total réellement mis de côté"),net=v27Col(g,"Disponible après réserve réelle");
+ h+='<h2>Réserves sur les encaissements</h2>';
+ if(!g||[dc,sc,ref,real].some(function(x){return x<0;})||!pig.length)return h+v27Missing("Saisie de la réserve réelle");
+ var rr=g.values.slice(1).map(function(r,i){return {i:i+1,d:v27Date(r[dc]),source:r[sc],ref:r[ref]};}).filter(function(x){return x.d&&x.ref&&pig.indexOf(x.source)>=0;}).sort(function(a,b){return b.d.localeCompare(a.d);});
+ h+='<details><summary>Modifier les réserves des encaissements</summary><div class="in"><div class="sub">Saisis uniquement ce que tu as réellement mis de côté. Vide = réserve normale selon Excel. 0 = rien réservé. Ce n’est ni un paiement fiscal ni un virement.</div>';
+ h+=rr.length?rr.map(function(x){return '<div class="sp"></div><div class="kv"><span><b>'+esc(x.source+' · '+x.ref)+'</b><br><span class="sub">'+esc(x.d)+'</span></span><button class="btn sec" style="width:auto" data-act="v27Edit" data-kind="reserve" data-i="'+(x.i-1)+'">Modifier</button></div>'+v27Row("Réserve normale",v27Money(g,x.i,normal))+v27Row("Saisie réelle",v27Val(g,x.i,real)===""||v27Val(g,x.i,real)==null?"Non renseignée":v27Money(g,x.i,real))+v27Row("Total pris en compte par Excel",v27Money(g,x.i,actual))+v27Row("Disponible après réserve",v27Money(g,x.i,net));}).join(""):'<div class="sub">Aucun encaissement pigiste enregistré.</div>';
+ return h+'</div></details>';
+}
+function v27Income(o){
+ var h='',p=v27Grid(o.period);
+ if(p){
+  var head=p.values.findIndex(function(r){return yrNorm(r[0])==="source"&&yrNorm(r[2])==="brut encaisse"&&yrNorm(r[6])==="net dispo.";});
+  if(head>=0){var rows=[];for(var i=head+1;i<p.values.length;i++){if(!p.values[i][0])break;rows.push([v27Text(p,i,0),v27Money(p,i,2),v27Money(p,i,3),v27Money(p,i,6)]);}
+   h+='<h2>Activité professionnelle · période Excel</h2><div class="card pad">'+v27Table(rows,["Source","Brut encaissé","Retenu / réservé","Net disponible"])+'</div>';
+  }else h+=v27Missing("Ventilation de la période");
+ }else h+=v27Missing("Ventilation de la période");
+ h+='<h2>Autres sources de revenus</h2>';
+ var g=v27Grid(o.historical),dc=v27Col(g,"Date"),sc=v27Col(g,"Source"),tc=v27Col(g,"Type de revenu"),bc=v27Col(g,"Brut reçu"),nc=v27Col(g,"Net reçu"),yc=v27Col(g,"Année"),note=v27Col(g,"Note");
+ if(!g||[dc,sc,tc,bc,nc,yc].some(function(c){return c<0;}))return h+v27Missing("Table tblRevenusRecus");
+ var all=g.values.slice(1).map(function(r,i){return {i:i+1,date:v27Date(r[dc]),source:String(r[sc]||""),year:yrYear(r[yc])};}).filter(function(x){return x.date&&x.source;});
+ var years=[...new Set(all.map(function(x){return x.year;}).filter(Boolean))].sort(function(a,b){return b-a;}),sources=[...new Set(all.map(function(x){return x.source;}))].sort(function(a,b){return a.localeCompare(b);});
+ var y=V27_VIEW.incomeYear||"",src=V27_VIEW.incomeSource||"";if(y&&!years.some(function(x){return String(x)===y;}))y="";if(src&&sources.indexOf(src)<0)src="";V27_VIEW.incomeYear=y;V27_VIEW.incomeSource=src;
+ var shown=all.filter(function(x){return (!y||String(x.year)===y)&&(!src||x.source===src);}).sort(function(a,b){return b.date.localeCompare(a.date);});
+ h+='<div class="card pad"><div class="fl"><div>'+v27Select("v27-income-year","Année",[["","Toutes"]].concat(years.map(function(x){return [x,x];})),y)+'</div><div>'+v27Select("v27-income-source","Source",[["","Toutes"]].concat(sources.map(function(x){return [x,x];})),src)+'</div></div><div class="sub">Revenus historiques ou fiscaux. Ces lignes ne sont pas des mouvements bancaires de l’application et ne sont pas ajoutées aux soldes.</div>';
+ h+=shown.length?shown.map(function(x){return '<div class="sp"></div><div class="kv"><span><b>'+esc(x.source)+'</b><br><span class="sub">'+esc(x.date+' · '+v27Text(g,x.i,tc))+'</span></span><b>'+esc(v27Money(g,x.i,nc))+'</b></div>'+v27Row("Brut reçu",v27Money(g,x.i,bc))+(note>=0&&v27Val(g,x.i,note)?'<div class="sub">'+esc(v27Val(g,x.i,note))+'</div>':'');}).join(""):'<div class="sub">Aucun revenu pour cette sélection.</div>';
+ return h+'</div><div class="sub" style="margin-top:8px">Montants ligne par ligne, tels que calculés dans Excel ; aucun total fiscal recalculé ici.</div>';
+}
+function v27Work(o){
+ var g=v27Grid(o.sources),si=v27Col(g,"Source"),ti=v27Col(g,"Type"),h="";
+ if(g&&si>=0&&ti>=0){
+  g.values.slice(1).forEach(function(r,i){if(!r[si])return;
+   h+='<div class="card pad"><div class="kv"><b>'+esc(r[si]+' · '+r[ti])+'</b>'+(yrNorm(r[ti])==="pigiste"?'<button class="btn sec" style="width:auto" data-act="v27Edit" data-kind="source" data-i="'+i+'">Fin du mandat</button>':'')+'</div>';
+   ["Taux horaire","Début du mandat / reprise","Fin du mandat","Heures par jour travaillé","Heures prévues par semaine","Heures par semaine à temps plein","Salaire annuel brut de référence"].forEach(function(l){var c=v27Col(g,l),v=v27Val(g,i+1,c);if(c>=0&&v!==""&&v!=null)h+=v27Row(l,/^(Taux horaire|Salaire annuel)/.test(l)?v27Money(g,i+1,c):/^(Début|Fin du mandat)/.test(l)?v27Date(v)||v27Text(g,i+1,c):v27Text(g,i+1,c));});
+   h+='</div><div class="sp"></div>';
+  });
+ }else h+=v27Missing("Paramètres des sources");
+ h+='<h2>Changements d’horaire datés</h2>';
+ var a=v27Grid(o.hours),sc=v27Col(a,"Source"),dc=v27Col(a,"À partir du"),hc=v27Col(a,"Heures par semaine");
+ if(!a||[sc,dc,hc].some(function(x){return x<0;}))return h+v27Missing("Table tblHoraires");
+ var rows=a.values.slice(1).map(function(r,i){return {i:i,d:v27Date(r[dc]),s:r[sc],h:r[hc]};}).filter(function(x){return x.s&&x.d;}).sort(function(x,y){return x.d.localeCompare(y.d);});
+ h+='<div class="card pad"><div class="sub">Hypothèses datées de la feuille Paramètres. Les changements s’appliquent aux prévisions Excel.</div>'+rows.map(function(x){return '<div class="kv"><span><b>'+esc(x.s+' · '+x.h+' h/semaine')+'</b><br><span class="sub">'+esc(x.d)+'</span></span><button class="btn sec" style="width:auto" data-act="v27Edit" data-kind="hours" data-i="'+x.i+'">Modifier</button></div>';}).join("")+'<div class="sp"></div><button class="btn sec" data-act="v27Edit" data-kind="hours" data-i="-1">Ajouter un changement d’horaire</button></div>';
+ return h;
+}
+function v27ValidMoney(raw){if(String(raw).trim()===""||!/^\d+(?:\.\d{1,2})?$/.test(String(raw).trim())||!Number.isFinite(Number(raw)))throw new Error("Entre un montant positif ou nul, avec deux décimales maximum.");return Number(raw);}
+function v27Required(info,labels){return labels.map(function(l){var i=info.headers.indexOf(l);if(i<0||info.headers.lastIndexOf(l)!==i)throw new Error("Colonne Excel non reconnue : "+l+". Aucune écriture.");return i;});}
+function v27InputCell(z,i,c){return !hxFormula(z.formulas[i][c]);}
+function v27Empty(v){return v===null||v===undefined||v==="";}
+function v27SameHeader(a,b){return a.info.sheet===b.info.sheet&&a.info.c1===b.info.c1&&a.info.hr===b.info.hr&&JSON.stringify(a.info.headers)===JSON.stringify(b.info.headers);}
+async function v27Sources(type){
+ var g=v27Grid(await gfetch(WB("/tables('tblSources')/range?$select=values"))),a=v27Col(g,"Source"),b=v27Col(g,"Type");
+ if(!g||a<0||b<0)throw new Error("Sources Excel non reconnues. Aucune écriture.");
+ return g.values.slice(1).filter(function(r){return r[a]&&yrNorm(r[b])===type;}).map(function(r){return String(r[a]);});
+}
+// Atomically PATCH only the explicitly selected input cells. Null preserves every other cell.
+// Both the values and unchanged formulas are verified after writing.
+async function v27Patch(z,i,changes,file){
+ if(FILE!==file)throw new Error("Le fichier a changé. Aucune écriture.");
+ if(!z.values[i]||!z.formulas[i]||!changes.length)throw new Error("Ligne non reconnue. Aucune écriture.");
+ var vals=z.info.headers.map(function(){return null;});
+ changes.forEach(function(x){if(!v27InputCell(z,i,x.c))throw new Error("Cellule calculée : aucune écriture.");vals[x.c]=x.v;});
+ var url=hxRowUrl(z.info,z.info.hr+1+i);
+ try{
+  await gfetch(url,{method:"PATCH",body:{values:[vals]}});
+  var chk=await gfetch(url+"?$select=values,formulas");
+  if(!chk||!chk.values||!chk.values[0]||!chk.formulas||!chk.formulas[0]||chk.values[0].length!==vals.length||chk.formulas[0].length!==vals.length||
+    !changes.every(function(x){return hxSame(chk.values[0][x.c],x.v)&&!hxFormula(chk.formulas[0][x.c]);})||
+    z.formulas[i].some(function(f,c){return hxFormula(f)&&chk.formulas[0][c]!==f;})||
+    z.values[i].some(function(v,c){return vals[c]===null&&!hxFormula(z.formulas[i][c])&&!hxSame(v,chk.values[0][c]);}))
+   throw new Error("Écriture ou conservation des cellules non confirmée.");
+ }catch(e){throw new Error("Vérifie cette ligne dans Excel avant de réessayer : "+e.message);}
+}
+async function v27AddReceipt(receipt,reserve){
+ var file=FILE,pig=await v27Sources("pigiste");if(pig.indexOf(receipt.Source)<0)throw new Error("La réserve réelle ne concerne que les sources pigistes. Aucune saisie effectuée.");
+ if(!yrNumber(receipt["Date de réception"])||!receipt.Source||!receipt["Référence facture ou paie"]||/^\s*[=+@-]/.test(receipt["Référence facture ou paie"])||/^\s*[=+@-]/.test(receipt.Source))throw new Error("Référence ou date invalide.");
+ var cfg={t:"tblEncaissements"},z=await hxRead(cfg),labels=["Date de réception","Source","Référence facture ou paie",V27_RESERVE],cc=v27Required(z.info,labels),vals=[receipt[labels[0]],receipt[labels[1]],receipt[labels[2]],reserve];
+ var found=z.values.filter(function(r){return r[cc[1]]===vals[1]&&r[cc[2]]===vals[2];});
+ if(found.length){if(found.length===1&&cc.every(function(c,j){return hxSame(found[0][c],vals[j]);}))return {dup:true,saved:true};throw new Error("Cet encaissement existe déjà. Modifie sa réserve depuis Fiscalité et réserves.");}
+ var i=z.values.findIndex(function(r){return v27Empty(r[cc[0]]);});
+ if(i<0)throw new Error("Le tableau est plein : agrandis-le dans Excel.");
+ if(cc.some(function(c){return !v27Empty(z.values[i][c])||!v27InputCell(z,i,c);})||z.values[i].some(function(v,c){return !v27Empty(v)&&!hxFormula(z.formulas[i][c]);}))throw new Error("La première ligne libre est partiellement remplie ou calculée. Aucune écriture.");
+ // Re-read the same table immediately before writing and bail out on any intervening input change.
+ var fresh=await hxRead(cfg);
+ if(FILE!==file||!v27SameHeader(z,fresh)||!fresh.values[i]||!hxSameSnapshot(hxSnapshot(z.values[i],z.formulas[i]),hxSnapshot(fresh.values[i],fresh.formulas[i]))||fresh.values.some(function(r){return r[cc[1]]===vals[1]&&r[cc[2]]===vals[2];}))throw new Error("Le tableau a changé. Aucune écriture.");
+ await v27Patch(fresh,i,cc.map(function(c,j){return {c:c,v:vals[j]};}),file);
+ try{log("Encaissement et réserve réelle enregistrés : "+vals[2]);}catch(e){}
+ return {row:fresh.info.hr+1+i,idx:i};
+}
+function v27Field(c,label,kind,optional,max){return {c:c,label:label,kind:kind,optional:optional===true,max:max};}
+async function v27OpenEdit(kind,index){
+ if(saving||loading||!D||["reserve","source","hours"].indexOf(kind)<0)return;
+ var state=v27State(),section=kind==="reserve"?"fiscal":"work",entry=state.sections[section];if(!entry||entry.pending)return;
+ var key=kind==="reserve"?"receipts":kind==="source"?"sources":"hours",shown=v27Grid(entry.data[key]),file=FILE;
+ var cfg={t:kind==="reserve"?"tblEncaissements":kind==="source"?"tblSources":"tblHoraires"};
+ if(!shown)return toast("Relis les données Excel.");
+ var openingSeq=HXseq,v27Seq=++V27_OPEN_SEQ;
+ try{
+  var z=await hxRead(cfg);
+  if(FILE!==file||D!==state.data||HOME!==section||TAB!=="accueil"||HXseq!==openingSeq||v27Seq!==V27_OPEN_SEQ)return;
+  if(JSON.stringify(z.info.headers)!==JSON.stringify(shown.headers))throw new Error("Structure Excel modifiée. Relis la section.");
+  var i=index,fields=[],title="",extra="",options=[];
+  if(kind==="reserve"){
+   var cc=v27Required(z.info,["Date de réception","Source","Référence facture ou paie",V27_RESERVE]);
+   if(i<0||!z.values[i]||cc.slice(0,3).some(function(c){return !hxSame(z.values[i][c],shown.values[i+1][c]);}))throw new Error("L’encaissement a changé. Relis la section.");
+   options=await v27Sources("pigiste");if(options.indexOf(String(z.values[i][cc[1]]))<0)throw new Error("Cette source n’est pas pigiste.");
+   if(z.values.filter(function(r){return r[cc[1]]===z.values[i][cc[1]]&&r[cc[2]]===z.values[i][cc[2]];}).length!==1)throw new Error("Référence d’encaissement en double. Vérifie Excel.");
+   title="Réserve réelle · "+z.values[i][cc[2]];
+   extra="Vide = Excel applique la réserve normale. Zéro = rien mis de côté. Cette saisie ne crée pas un nouvel encaissement.";
+   fields=[v27Field(cc[3],"Mis de côté réel ($)","money",true)];
+  }else if(kind==="source"){
+   var sc=v27Required(z.info,["Source","Type"])[0],tc=z.info.headers.indexOf("Type");
+   if(i<0||!z.values[i]||!hxSame(z.values[i][sc],shown.values[i+1][sc])||!hxSame(z.values[i][tc],shown.values[i+1][tc]))throw new Error("Source modifiée. Relis la section.");
+   var type=yrNorm(z.values[i][tc]);if(type!=="pigiste")throw new Error("Les changements salariés passent par le tableau d’horaires datés.");
+   var fin=v27Required(z.info,["Fin du mandat"])[0];
+   fields=[v27Field(fin,"Fin du mandat","date",false)];
+   title="Fin du mandat · "+z.values[i][sc];extra="Seule la date de fin du mandat est modifiée dans tblSources. Les autres paramètres et les formules restent intacts.";
+  }else{
+   var hc=v27Required(z.info,["Source","À partir du","Heures par semaine"]);
+   if(i===-1){i=z.values.findIndex(function(r,j){return hc.every(function(c){return v27Empty(r[c])&&v27InputCell(z,j,c);});});if(i<0)throw new Error("Table d’horaires pleine. Ajoute des lignes dans Excel.");}
+   else if(!z.values[i]||hc.some(function(c){return !hxSame(z.values[i][c],shown.values[i+1][c]);}))throw new Error("Horaire modifié. Relis la section.");
+   options=await v27Sources("salarie");if(!options.length)throw new Error("Aucune source salariée reconnue.");
+   if(index>=0&&options.indexOf(String(z.values[i][hc[0]]))<0)throw new Error("Source salariée non reconnue.");
+   fields=[v27Field(hc[0],"Source","source",false),v27Field(hc[1],"À partir du","date",false),v27Field(hc[2],"Heures par semaine","number",false,60)];
+   title=index===-1?"Ajouter un changement d’horaire":"Modifier le changement d’horaire";extra="Cette date et cet horaire sont enregistrés dans tblHoraires. Les calculs restent dans Excel.";
+  }
+  if(FILE!==file||D!==state.data||HOME!==section||TAB!=="accueil"||HXseq!==openingSeq||v27Seq!==V27_OPEN_SEQ)return;
+  if(fields.some(function(f){return !v27InputCell(z,i,f.c);}))throw new Error("Une cellule à modifier contient une formule. Aucune écriture.");
+  V27_EDIT={kind:kind,index:index,i:i,z:z,cfg:cfg,file:file,fields:fields,options:options};
+  var html=sheetHead(title)+'<div class="card pad"><div class="msg i">'+esc(extra)+'</div>';
+  fields.forEach(function(f){var v=z.values[i][f.c],id="v27-edit-"+f.c;if(f.kind==="source"){html+=v27Select(id,f.label,options.map(function(o){return [o,o];}),v);return;}if(f.kind==="date")v=v27Date(v)||"";
+   html+='<label for="'+id+'">'+esc(f.label)+'</label><input id="'+id+'" type="'+(f.kind==="date"?"date":"number")+'" '+(f.kind==="date"?"":'min="0" step="'+(f.kind==="money"?"0.01":"any")+'" inputmode="decimal" '+(f.max?'max="'+f.max+'" ':""))+'value="'+esc(v==null?"":v)+'"'+(f.optional?"":" required")+'>';
+  });
+  html+='<div class="sp"></div><button id="v27-save" class="btn" data-act="v27Save">Vérifier et enregistrer</button>';
+  if(kind==="hours"&&index>=0)html+='<div class="sp"></div><button class="btn bad" data-act="v27Remove">Supprimer ce changement d’horaire</button>';
+  openModal(html+'<div class="sub" id="v27-status"></div></div>');
+ }catch(e){toast(e.message);}
+}
+async function v27SaveEdit(remove){
+ if(saving||loading||!V27_EDIT)return;var e=V27_EDIT;
+ if(FILE!==e.file||$("modal").classList.contains("hide"))return;
+ if(remove&&(e.kind!=="hours"||e.index<0))return;
+ var vals=[],changes=[];
+ try{
+  e.fields.forEach(function(f){var input=$("v27-edit-"+f.c);if(!remove&&input.validity&&input.validity.badInput)throw new Error("Valeur invalide : "+f.label);var raw=remove?"":input.value,v=raw;
+   if(raw===""){if(!remove&&!f.optional)throw new Error("Champ obligatoire : "+f.label);}
+   else if(f.kind==="date"){if(!periodIso(raw)||raw<"2020-01-01")throw new Error("Date invalide.");v=serial(raw);}
+   else if(f.kind==="money")v=v27ValidMoney(raw);
+   else if(f.kind==="number"){v=Number(raw);if(!Number.isFinite(v)||v<0||(f.max&&v>f.max))throw new Error("Valeur invalide : "+f.label);}
+   else if(f.kind==="source"&&e.options.indexOf(raw)<0)throw new Error("Source invalide.");
+   vals.push({c:f.c,v:v});if(!hxSame(v,e.z.values[e.i][f.c]))changes.push({c:f.c,v:v});
+  });
+  if(!changes.length)return toast("Aucune modification.");
+  if(e.kind==="source"){var start=v27Required(e.z.info,["Début du mandat / reprise"])[0],d0=histDate(e.z.values[e.i][start]);if(d0!==null&&vals[0].v!==""&&vals[0].v<d0)throw new Error("La fin du mandat précède son début.");}
+  if(!confirm(remove?"Supprimer uniquement ce changement dans Excel ? Les prévisions seront recalculées.":"Confirmer cette modification des cellules de saisie dans Excel ?"))return;
+ }catch(err){return toast(err.message);}
+ saving=true;var b=$("v27-save");if(b)b.disabled=true;var status=$("v27-status");if(status)status.textContent="Vérification de la ligne source…";
+ try{
+  var z=await hxRead(e.cfg);
+  if(FILE!==e.file||!v27SameHeader(e.z,z)||!z.values[e.i]||!hxSameSnapshot(hxSnapshot(z.values[e.i],z.formulas[e.i]),hxSnapshot(e.z.values[e.i],e.z.formulas[e.i])))throw new Error("La ligne Excel a changé. Aucune écriture : relis la section.");
+  if(e.kind==="hours"&&!remove){var hcols=v27Required(z.info,["Source","À partir du"]),sources=await v27Sources("salarie");if(sources.indexOf(vals[0].v)<0)throw new Error("Source salariée supprimée ou modifiée.");if(z.values.some(function(r,i){return i!==e.i&&r[hcols[0]]===vals[0].v&&r[hcols[1]]===vals[1].v;}))throw new Error("Un changement existe déjà à cette date pour cette source.");}
+  if(e.kind==="reserve"){var cc=v27Required(z.info,["Source","Référence facture ou paie"]),pig=await v27Sources("pigiste");if(pig.indexOf(String(z.values[e.i][cc[0]]))<0)throw new Error("Source pigiste non reconnue.");if(z.values.filter(function(r){return r[cc[0]]===z.values[e.i][cc[0]]&&r[cc[1]]===z.values[e.i][cc[1]];}).length!==1)throw new Error("Référence d’encaissement en double.");}
+  // Validate again after asynchronous source checks, then patch the exact row.
+  var fresh=await hxRead(e.cfg);
+  if(FILE!==e.file||!v27SameHeader(z,fresh)||!fresh.values[e.i]||!hxSameSnapshot(hxSnapshot(z.values[e.i],z.formulas[e.i]),hxSnapshot(fresh.values[e.i],fresh.formulas[e.i])))throw new Error("La ligne a changé. Aucune écriture.");
+  if(e.kind==="reserve"&&fresh.values.filter(function(r){return r[cc[0]]===fresh.values[e.i][cc[0]]&&r[cc[1]]===fresh.values[e.i][cc[1]];}).length!==1)throw new Error("Référence d’encaissement en double.");
+  if(e.kind==="hours"&&!remove&&fresh.values.some(function(r,i){return i!==e.i&&r[hcols[0]]===vals[0].v&&r[hcols[1]]===vals[1].v;}))throw new Error("Un changement existe déjà à cette date.");
+  await v27Patch(fresh,e.i,changes,e.file);
+  try{log("Modification vérifiée : "+e.cfg.t+" ligne "+(fresh.info.hr+1+e.i));}catch(err){}
+  V27_EDIT=null;V27_STATE=null;HIST=null;SAISIES=null;closeModal();toast("Modification vérifiée dans Excel.");saving=false;await loadAll(true);
+ }catch(err){if(status)status.textContent=err.message;toast(err.message);}
+ finally{saving=false;if(b)b.disabled=false;}
+}
+
 document.addEventListener("input",function(ev){var t=ev.target;if(t&&(t.id==="period-start"||t.id==="period-end"))editPeriodInput(t.id,t.value);});
+document.addEventListener("change",function(ev){var t=ev.target;if(!t)return;
+ if(t.id==="v27-fisc-year"){V27_VIEW.fiscalYear=t.value;if(D&&HOME==="fiscal"&&TAB==="accueil")rAccueil();}
+ if(t.id==="v27-income-year"||t.id==="v27-income-source"){V27_VIEW[t.id==="v27-income-year"?"incomeYear":"incomeSource"]=t.value;if(D&&HOME==="income"&&TAB==="accueil")rAccueil();}
+});
 document.addEventListener("change",function(ev){var t=ev.target;if(!t)return;if(t.id==="annual-year")selectAnnualYear(t.value);else if(t.id==="period-start"||t.id==="period-end")editPeriodInput(t.id,t.value);});
 document.addEventListener("click",function(ev){
 var t=ev.target.closest("[data-act],[data-tab]");if(!t)return;
@@ -1538,6 +1807,10 @@ case "browse":browse(g("i")||undefined);break;
 case "clic":var x=LISTE[+g("i")];if(x.folder)browse(x.id);else pick(x.id,x.name);break;
 case "pickId":var v=$("fid").value.trim();if(!v)say("Colle l'ID du fichier.","e");else pick(v,"Fichier (ID)");break;
 case "homeSection":goHome(g("k"));break;
+case "v27Reload":v27Reload(g("k"));break;
+case "v27Edit":v27OpenEdit(g("kind"),+g("i"));break;
+case "v27Save":v27SaveEdit(false);break;
+case "v27Remove":v27SaveEdit(true);break;
 case "monthGroup":toggleMonthGroup(g("key"));break;
 case "applyPeriod":applyPeriod();break;
 case "resetPeriod":resetPeriodDraft();break;
@@ -1578,7 +1851,7 @@ case "reset":if(confirm("Effacer tous les réglages de cet appareil ?")){LS.clea
 }
 });
 $("modal").addEventListener("click",function(e){if(e.target===$("modal"))closeModal();});
-setInterval(function(){if(!document.hidden&&!loading&&!saving&&D&&TAB==="accueil"&&$("modal").classList.contains("hide")&&!(document.activeElement&&/^period-/.test(document.activeElement.id||"")))rAccueil();},60000);
+setInterval(function(){if(!document.hidden&&!loading&&!saving&&D&&TAB==="accueil"&&$("modal").classList.contains("hide")&&!(document.activeElement&&/^(?:period-|v27-)/.test(document.activeElement.id||"")))rAccueil();},60000);
 document.addEventListener("visibilitychange",function(){if(!document.hidden&&FILE&&pca&&D&&!saving)loadAll(true);});
 (function(){try{var c=document.createElement("canvas");c.width=c.height=180;var x=c.getContext("2d");x.fillStyle="#16325c";x.fillRect(0,0,180,180);x.fillStyle="#fff";x.font="bold 110px -apple-system,sans-serif";x.textAlign="center";x.textBaseline="middle";x.fillText("$",90,98);
 var l=document.createElement("link");l.rel="apple-touch-icon";l.href=c.toDataURL("image/png");document.head.appendChild(l);}catch(e){}})();
