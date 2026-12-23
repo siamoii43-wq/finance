@@ -198,7 +198,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.6.0";
+var VERSION="2.6.1";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",HOME="overview",loading=false,saving=false;
@@ -368,7 +368,7 @@ function yrNorm(v){return String(v==null?"":v).normalize("NFD").replace(/[\u0300
 function yrNumber(v){return typeof v==="number"&&Number.isFinite(v);}
 function yrYear(v){
  if(typeof v!=="number"&&typeof v!=="string")return null;
- var s=String(v).trim();return /^\d{4}$/.test(s)&&+s>=1900&&+s<=2200?+s:null;
+ var s=String(v).trim();return /^\d{4}$/.test(s)&&+s>=1900&&+s<=9999?+s:null;
 }
 function yrAmount(v){
  if(yrNumber(v))return v;
@@ -583,6 +583,66 @@ function annualTable(raw,source){
 }
 function annualPrefKey(){return "projectionYear:v1:"+(FILE||"");}
 function annualPref(){try{return yrYear(LS.getItem(annualPrefKey()));}catch(e){return null;}}
+// Read every year in the named range. If a legacy fixed name ends in a
+// populated row, follow its actual contiguous spill on the same worksheet.
+// Pages are a network efficiency measure, not a limit on the number of years.
+function annualNamedAddress(address){
+ var m=/^(.+)!\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)$/i.exec(String(address||""));
+ if(!m)return null;
+ var sheet=m[1].replace(/^'|'$/g,"").replace(/''/g,"'");
+ if(!sheet||colIdx(m[4].toUpperCase())-colIdx(m[2].toUpperCase())!==7||+m[5]<+m[3])return null;
+ return {sheet:sheet,firstCol:m[2].toUpperCase(),lastCol:m[4].toUpperCase(),firstRow:+m[3],lastRow:+m[5]};
+}
+function annualRawRow(raw,r,kind){
+ var data=raw&&raw[kind];return Array.isArray(data)&&Array.isArray(data[r])?data[r]:[];
+}
+function annualRawYear(raw,r){return yrYear(annualRawRow(raw,r,"values")[0])||yrYear(annualRawRow(raw,r,"text")[0]);}
+async function extendAnnualData(raw,named,url){
+ var rows=Array.isArray(raw&&raw.values)?raw.values:raw&&raw.text;
+ // A trailing blank means the entire currently available spill is already named.
+ if(!Array.isArray(rows)||rows.length<2||annualRawYear(raw,rows.length-1)===null)return {list:named,notice:null};
+ var address=annualNamedAddress(raw.address);
+ if(!address){
+  try{var meta=await gfetch(url+"?$select=address");address=annualNamedAddress(meta&&meta.address);}catch(e){}
+ }
+ if(!address)return {list:named,notice:"La plage nommée a été lue, mais son extension n’a pas pu être localisée."};
+ if(address.lastRow-address.firstRow+1!==rows.length)return {list:named,notice:"La taille de la plage nommée n’a pas pu être confirmée."};
+ // Follow only an unbroken continuation of the last year returned by Excel.
+ var last=annualRawYear(raw,rows.length-1),next=address.lastRow+1,list=named.slice();
+ if(last===null||list[list.length-1].year!==last)return {list:list,notice:null};
+ var endOfSheet=1048576; // Excel worksheet boundary, not a year limit.
+ while(next<=endOfSheet){
+  var end=Math.min(next+31,endOfSheet),coordinate=address.firstCol+next+":"+address.lastCol+end;
+  var page;
+  try{
+   var path=WB("/worksheets('"+q(address.sheet)+"')/range(address='"+coordinate+"')");
+   try{page=await gfetch(path+"?$select=values,text");}
+   catch(e){page=await gfetch(path+"?$select=values");}
+  }catch(e){return {list:list,notice:"Les années déjà confirmées sont affichées. La suite de la plage Excel n’a pas pu être lue."};}
+  var data=Array.isArray(page&&page.values)?page.values:page&&page.text;
+  if(!Array.isArray(data))return {list:list,notice:"Les années déjà confirmées sont affichées. La suite de la plage Excel n’a pas pu être lue."};
+  var continuedValues=[annualRawRow(raw,0,"values")],continuedText=[annualRawRow(raw,0,"text")],stopped=false;
+  for(var r=0;r<data.length;r++){
+   var year=annualRawYear(page,r);
+   // Stop at the first empty, nonconsecutive, or non-projection row.
+   if(year!==last+1){stopped=true;break;}
+   var vv=annualRawRow(page,r,"values"),tt=annualRawRow(page,r,"text");
+   var populated=false;
+   for(var c=1;c<8;c++){var val=vv[c]!==undefined&&vv[c]!==null&&vv[c]!==""?vv[c]:tt[c];if(yrAmount(val)!==null||/^#(?:VALUE|REF|N\/A|NUM|DIV\/0|NAME|NULL|SPILL|CALC)/i.test(String(val||""))){populated=true;break;}}
+   if(!populated){stopped=true;break;}
+   continuedValues.push(vv);continuedText.push(tt);last=year;
+  }
+  if(continuedValues.length>1){
+   var extra=annualTable({values:continuedValues,text:continuedText},address.sheet+"!"+coordinate);
+   if(extra.length!==continuedValues.length-1)return {list:list,notice:"La suite de la plage n’a pas pu être confirmée."};
+   list=list.concat(extra);
+  }
+  if(stopped||data.length<end-next+1)return {list:list,notice:null};
+  next=end+1;
+ }
+ return {list:list,notice:null};
+}
+
 async function readAnnualData(){
  var named=[],notice=null;
  try{
@@ -590,23 +650,9 @@ async function readAnnualData(){
   try{raw=await gfetch(url+"?$select=address,values,text");}
   catch(e){raw=await gfetch(url+"?$select=values");}
   named=annualTable(raw,"Plage nommée Excel");
-  // The workbook export confirms app_FinAnnee originally ended at BT4 (three
-  // years), while the new model supports five calendar years. The spilled
-  // formula in BM2 occupies the next two reserved rows when needed.
-  // Extend only the original known layout and verify overlapping values first.
-  var address=String(raw&&raw.address||"").replace(/['$]/g,"").toUpperCase();
-  if(named.length===3&&(!address||/APP_CALC!BM1:BT4$/.test(address))){
-   try{
-    var extendedRaw=await gfetch(WB("/worksheets('App_calc')/range(address='BM1:BT6')?$select=address,values,text"));
-    var extended=annualTable(extendedRaw,"App_calc!BM1:BT6");
-    var agrees=named.every(function(p){
-     var x=extended.find(function(z){return z.year===p.year;});
-     return x&&x.total===p.total&&x.rows.every(function(d,i){return d.amount===p.rows[i].amount;});
-    });
-    if(agrees&&extended.length>=named.length){
-     named=extended;
-    }else{notice="Seules les années de la plage app_FinAnnee ont pu être confirmées.";}
-   }catch(e){notice="Seules les trois années de la plage app_FinAnnee ont pu être lues.";}
+  if(named.length){
+   var extension=await extendAnnualData(raw,named,url);
+   named=extension.list;notice=extension.notice;
   }
  }catch(e){console.warn("Projection annuelle : plage nommée indisponible");}
  if(named.length){
@@ -648,10 +694,10 @@ function annualSelect(p){
 var PERIOD_EDIT=null,PERIOD_WRITE=false;
 function periodUrl(file){return "/me/drive/items/"+(file||FILE)+"/workbook/worksheets('Tableau_de_bord')/range(address='B3:D3')";}
 function periodIso(v){
- if(typeof v==="number"&&Number.isFinite(v)&&v>=367&&v<110000){try{return sd(Math.floor(v)).toISOString().slice(0,10);}catch(e){return null;}}
+ if(typeof v==="number"&&Number.isFinite(v)&&v>=367&&v<=2958465){try{return sd(Math.floor(v)).toISOString().slice(0,10);}catch(e){return null;}}
  if(typeof v!=="string")return null;
  var s=v.trim();
- if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||+s.slice(0,4)<1901||+s.slice(0,4)>2199)return null;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||+s.slice(0,4)<1901||+s.slice(0,4)>9999)return null;
  var d=new Date(s+"T00:00:00Z");
  return !isNaN(d.getTime())&&d.toISOString().slice(0,10)===s?s:null;
 }
@@ -672,8 +718,6 @@ async function readPeriod(file){
 function periodLimit(start,end){
  if(!periodIso(start)||!periodIso(end))return "Choisis deux dates valides.";
  if(start>end)return "La date de fin doit être égale ou postérieure à la date de début.";
- // The current workbook model is calibrated for five calendar years.
- if(+end.slice(0,4)>+start.slice(0,4)+4)return "La période ne peut pas dépasser cinq années civiles dans le classeur actuel.";
  return "";
 }
 function getPeriodDraft(){
@@ -696,8 +740,9 @@ function periodHtml(){
  var p=D&&D.period,d=getPeriodDraft(),h='<h2>Période des projections</h2>';
  if(!p||p.status!=="ok")return h+'<div class="card pad"><div class="msg w">'+esc(p&&p.reason||"Actualise pour charger la période depuis Excel.")+'</div><div class="sp"></div><button type="button" class="btn sec" data-act="refresh">Actualiser Excel</button></div>';
  var issue=periodIssue(d);
- h+='<div class="card pad period-panel"><div class="period-fields"><div><label for="period-start">Date de début</label><input type="date" id="period-start" min="1901-01-01" max="2199-12-31" value="'+esc(d.start)+'"'+(!p.writable?' disabled':'')+'></div><div><label for="period-end">Date de fin</label><input type="date" id="period-end" min="1901-01-01" max="2199-12-31" value="'+esc(d.end)+'"'+(!p.writable?' disabled':'')+'></div></div>';
+ h+='<div class="card pad period-panel"><div class="period-fields"><div><label for="period-start">Date de début</label><input type="date" id="period-start" min="1901-01-01" max="9999-12-31" value="'+esc(d.start)+'"'+(!p.writable?' disabled':'')+'></div><div><label for="period-end">Date de fin</label><input type="date" id="period-end" min="1901-01-01" max="9999-12-31" value="'+esc(d.end)+'"'+(!p.writable?' disabled':'')+'></div></div>';
  h+='<div class="sub period-hint">Période d’Excel : '+esc(p.start)+' au '+esc(p.end)+'. Appliquer modifie les dates B3 et D3 du classeur et actualise les tableaux de bord.</div>';
+ if(D.t&&((Array.isArray(D.t.ann)&&!monthsMatchPeriod(D.t.ann,p.start,p.end))||(Array.isArray(D.t.ann2)&&!monthsMatchPeriod(D.t.ann2,p.start,p.end))))h+='<div class="msg w" style="margin-bottom:8px">Excel ne fournit pas encore le détail mensuel de toute la période sélectionnée. L’appli affiche uniquement les données disponibles dans le classeur.</div>';
  h+='<div id="period-issue" class="msg w'+(issue?'':' hide')+'" aria-live="polite">'+esc(issue)+'</div><div class="period-buttons"><button type="button" id="period-apply" class="btn" data-act="applyPeriod"'+(issue||!d.dirty||loading||saving?' disabled':'')+'>'+(PERIOD_WRITE?"Enregistrement…":"Appliquer la période")+'</button><button type="button" id="period-reset" class="btn sec" data-act="resetPeriod"'+(!d.dirty||PERIOD_WRITE?' disabled':'')+'>Annuler</button></div></div>';
  return h;
 }
@@ -724,17 +769,18 @@ function resetPeriodDraft(){
 }
 function periodEqual(p,start,end){return !!(p&&p.status==="ok"&&p.start===start&&p.end===end);}
 function monthToken(v){
- var s=yrNorm(v),m=/^((?:19|20|21|22)\d{2})[-/](0?[1-9]|1[0-2])(?:$|[-/])/.exec(s);
+ var s=yrNorm(v),m=/^((?:19\d{2}|[2-9]\d{3}))[-/](0?[1-9]|1[0-2])(?:$|[-/])/.exec(s);
  if(m)return m[1]+"-"+("0"+m[2]).slice(-2);
- var names=["janv","fevr","mars","avr","mai","juin","juil","aout","sept","oct","nov","dec"],i=names.findIndex(function(n){return s.indexOf(n)===0;}),y=/\b((?:19|20|21|22)\d{2})\b/.exec(s);
+ var names=["janv","fevr","mars","avr","mai","juin","juil","aout","sept","oct","nov","dec"],i=names.findIndex(function(n){return s.indexOf(n)===0;}),y=/\b((?:19\d{2}|[2-9]\d{3}))\b/.exec(s);
  return i>=0&&y?y[1]+"-"+("0"+(i+1)).slice(-2):null;
 }
 function monthsMatchPeriod(t,start,end){
  if(!Array.isArray(t)||!periodIso(start)||!periodIso(end))return false;
  var actual=t.slice(1).map(function(r){return monthToken(r&&r[0]);}).filter(Boolean);
- var y=+start.slice(0,4),m=+start.slice(5,7),yEnd=+end.slice(0,4),mEnd=+end.slice(5,7),expect=[];
- for(var n=0;n<60&&(y<yEnd||y===yEnd&&m<=mEnd);n++){expect.push(y+"-"+("0"+m).slice(-2));if(++m>12){m=1;y++;}}
- return actual.length===expect.length&&actual.every(function(x,i){return x===expect[i];});
+ var y=+start.slice(0,4),m=+start.slice(5,7),yEnd=+end.slice(0,4),mEnd=+end.slice(5,7);
+ var count=(yEnd-y)*12+mEnd-m+1;
+ if(count<1||actual.length!==count)return false;
+ return actual.every(function(x,i){var q=m-1+i,ey=y+Math.floor(q/12),em=q%12+1;return x===ey+"-"+("0"+em).slice(-2);});
 }
 async function applyPeriod(){
  if(loading||saving||PERIOD_WRITE)return toast("Actualisation ou saisie en cours. Réessaie.");
@@ -1367,10 +1413,10 @@ function monthlyGroups(t){
  function group(y){if(!map.has(y))map.set(y,{year:y,total:null,months:[]});return map.get(y);}
  t.slice(1).forEach(function(row){
   if(!Array.isArray(row)||row[0]==null||!String(row[0]).trim())return;
-  var l=yrNorm(row[0]),h=/^total\s+(?:de\s+l[' ]annee\s+)?((?:19|20|21|22)\d{2})\b/.exec(l);
+  var l=yrNorm(row[0]),h=/^total\s+(?:de\s+l[' ]annee\s+)?((?:19\d{2}|[2-9]\d{3}))\b/.exec(l);
   if(h){group(+h[1]).total=row;return;}
   if(/^total\s+(?:de\s+la\s+)?periode\b/.test(l)||/^total\s+general\b/.test(l)){result.period.push(row);return;}
-  var y=/(?:^|\D)((?:19|20|21|22)\d{2})(?:\D|$)/.exec(l);
+  var y=/(?:^|\D)((?:19\d{2}|[2-9]\d{3}))(?:\D|$)/.exec(l);
   if(y&&(/^(?:janv|fevr|mars|avr|mai|juin|juil|aout|sept|oct|nov|dec)/.test(l)||/^\d{4}[-/]\d{1,2}/.test(l)||/^\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(l))){group(+y[1]).months.push(row);return;}
   result.other.push(row);
  });
@@ -1404,7 +1450,7 @@ function monthlyGroupedHtml(t,scope,cols,headings){
  return h+'</tbody></table></div>';
 }
 function toggleMonthGroup(key){
- if(!/^(?:perso|pro):(?:19|20|21|22)\d{2}$/.test(key||""))return;
+ if(!/^(?:perso|pro):(?:19\d{2}|[2-9]\d{3})$/.test(key||""))return;
  if(MONTH_OPEN.has(key))MONTH_OPEN.delete(key);else MONTH_OPEN.add(key);
  var open=MONTH_OPEN.has(key),year=key.split(":")[1];
  // Update the rows in place: this does not collapse the surrounding Plus panel,
@@ -1541,3 +1587,6 @@ else{loadMsal().then(initAuth).catch(function(e){say(e.message,"e");});}
 </script>
 </body>
 </html>
+
+
+
