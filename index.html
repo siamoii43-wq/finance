@@ -132,6 +132,24 @@ header{margin-left:-210px;padding-left:226px}
 .home-content h2:first-child{margin-top:0}
 @media(max-width:899px){.home-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.home-shortcut .v{font-size:19px}}
 @media(max-width:350px){.home-nav button{font-size:11px}.home-shortcut .v{font-size:16px}}
+
+.annual-picker{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;border-radius:14px;padding:10px 14px;margin-bottom:10px;box-shadow:0 1px 3px #0001}
+.annual-picker label{margin:0;font-size:13px;color:var(--navy);font-weight:700}
+.annual-picker select{width:auto;min-width:110px;padding:10px 12px;font-weight:700;color:var(--navy)}
+.monthly-scroll{overflow-x:auto}
+.monthly-table{min-width:360px}
+.monthly-table th{white-space:nowrap}
+.monthly-table td:not(:first-child){white-space:nowrap}
+.monthly-table .monthly-year td{background:#eaf0f8;color:var(--navy);font-weight:700;padding-top:9px;padding-bottom:9px;border-bottom:1px solid #dce4f0}
+.monthly-table .monthly-period td{background:var(--navy);color:#fff;font-weight:800;border:0;padding-top:11px;padding-bottom:11px}
+.monthly-table .monthly-year td.r{color:var(--bad)}
+.monthly-table tr.monthly-detail td:first-child{padding-left:28px}
+.monthly-table .monthly-detail td{background:#fff}
+.month-toggle{width:28px;height:28px;border-radius:7px;border:1px solid #b8c9e1;color:var(--navy);background:#fff;font-size:17px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;margin-right:6px}
+.month-toggle:focus-visible{outline:3px solid var(--navy2);outline-offset:2px}
+.month-toggle-empty{display:inline-block;width:34px}
+.monthly-year td:first-child{white-space:nowrap}
+@media(max-width:440px){.monthly-table{font-size:11px;min-width:0}.monthly-table th{font-size:10px}.monthly-table td,.monthly-table th{padding-left:3px;padding-right:3px}.monthly-table tr.monthly-detail td:first-child{padding-left:12px}.monthly-table .month-toggle{width:26px;height:28px;margin-right:4px}}
 </style>
 </head>
 <body>
@@ -171,7 +189,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.4.2";
+var VERSION="2.5.0";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",HOME="overview",loading=false,saving=false;
@@ -322,7 +340,8 @@ var raw={},fails=[];
 out.forEach(function(o,i){if(o.ok)raw[NAMES[i][0]]=o.body;else fails.push(NAMES[i][0]);});
 if(fails.length>=7)throw new Error("Lecture impossible : "+fails.join(", ")+". Vérifie que le bon fichier est choisi (Plus > Réglages).");
 if(FILE!==loadFile)return;
-raw.yearProjection=await readYearProjection();
+var annual=await readAnnualData();
+raw.yearProjection=annual.projection;raw.yearProjections=annual.list;raw.yearNotice=annual.notice;
 if(FILE!==loadFile)return;
 D=parse(raw);D._fails=fails;
 try{alrRefresh(raw,D);}catch(e){console.warn("Préférences alertes",e);}
@@ -523,18 +542,111 @@ function yearUnavailable(p){
  if(p.status==="invalid")return p.reason||"Le bloc a été repéré, mais ses montants ne sont pas reconnus. Actualise pour refaire la lecture.";
  return "Le bloc « Où je serai à la fin de l’année » est introuvable dans les tableaux de bord Excel. Vérifie que le nouveau classeur est enregistré sur OneDrive, puis actualise.";
 }
+// One independent row per year, calculated by Excel. Never change B86 from the app.
+function annualTable(raw,source){
+ var vv=raw&&raw.values,tt=raw&&raw.text;
+ var data=Array.isArray(vv)?vv:tt;
+ if(!Array.isArray(data)||!data.length)return [];
+ function cell(r,c){return vv&&vv[r]&&vv[r][c];}
+ function textCell(r,c){return tt&&tt[r]&&tt[r][c];}
+ function header(c){return yrNorm(cell(0,c)||textCell(0,c));}
+ var checks=[/^annee$/, /^net (?:prevu en )?fin (?:du|de) mois courant/, /^net du pro prevu/, /^depenses courantes/, /^factures fixes/, /^(?:paiements? de )?dettes/, /^autres revenus (?:futurs|dates)/, /^net prevu (?:en )?fin d[' ]annee/];
+ if(!checks.every(function(re,i){return re.test(header(i));}))return [];
+ var labels=["Net prévu en fin du mois courant","+ Net du pro prévu, mois suivants","− Dépenses courantes prévues, mois suivants","− Factures fixes prévues, mois suivants","− Paiements de dettes prévus, mois suivants","+ Autres revenus datés dans le futur"];
+ function amt(r,c){
+  var v=cell(r,c),n=yrAmount(v);
+  if(n!==null)return n;
+  if(v!==undefined&&v!==null&&v!=="")return null;
+  return yrAmount(textCell(r,c));
+ }
+ var results=[],seen=new Set();
+ for(var r=1;r<data.length;r++){
+  var year=yrYear(cell(r,0))||yrYear(textCell(r,0));
+  if(!year)continue;
+  if(seen.has(year))return [];
+  seen.add(year);
+  var total=amt(r,7),details=labels.map(function(l,i){return {label:l,amount:amt(r,i+1)};});
+  var status=total===null?"invalid":details.some(function(d){return d.amount===null;})?"partial":"ok";
+  results.push({status:status,year:year,total:total,rows:details,sheet:"app_FinAnnee",source:source||"Plage nommée",reason:status==="invalid"?"Le total de "+year+" est vide, en erreur ou non numérique dans la plage app_FinAnnee.":status==="partial"?"Certains montants de détail ne sont pas disponibles dans Excel.":null});
+ }
+ return results.sort(function(a,b){return a.year-b.year;});
+}
+function annualPrefKey(){return "projectionYear:v1:"+(FILE||"");}
+function annualPref(){try{return yrYear(LS.getItem(annualPrefKey()));}catch(e){return null;}}
+async function readAnnualData(){
+ var named=[],notice=null;
+ try{
+  var url=WB("/names/app_FinAnnee/range"),raw;
+  try{raw=await gfetch(url+"?$select=address,values,text");}
+  catch(e){raw=await gfetch(url+"?$select=values");}
+  named=annualTable(raw,"Plage nommée Excel");
+  // The workbook export confirms app_FinAnnee originally ended at BT4 (three
+  // years), while the new model supports five calendar years. The spilled
+  // formula in BM2 occupies the next two reserved rows when needed.
+  // Extend only the original known layout and verify overlapping values first.
+  var address=String(raw&&raw.address||"").replace(/['$]/g,"").toUpperCase();
+  if(named.length===3&&(!address||/APP_CALC!BM1:BT4$/.test(address))){
+   try{
+    var extendedRaw=await gfetch(WB("/worksheets('App_calc')/range(address='BM1:BT6')?$select=address,values,text"));
+    var extended=annualTable(extendedRaw,"App_calc!BM1:BT6");
+    var agrees=named.every(function(p){
+     var x=extended.find(function(z){return z.year===p.year;});
+     return x&&x.total===p.total&&x.rows.every(function(d,i){return d.amount===p.rows[i].amount;});
+    });
+    if(agrees&&extended.length>=named.length){
+     named=extended;
+    }else{notice="Seules les années de la plage app_FinAnnee ont pu être confirmées.";}
+   }catch(e){notice="Seules les trois années de la plage app_FinAnnee ont pu être lues.";}
+  }
+ }catch(e){console.warn("Projection annuelle : plage nommée indisponible");}
+ if(named.length){
+  var prefer=annualPref();
+  if(!named.some(function(p){return p.year===prefer;})){
+   // On a first visit, follow the workbook's selected year when available.
+   try{
+    var selector=await gfetch(WB("/worksheets('Tableau_de_bord_perso')/range(address='B86')?$select=values"));
+    prefer=yrYear(selector&&selector.values&&selector.values[0]&&selector.values[0][0]);
+   }catch(e){prefer=null;}
+  }
+  var chosen=named.find(function(p){return p.year===prefer;})||named.slice().reverse().find(yearReady)||named[named.length-1];
+  return {list:named,projection:chosen,notice:notice};
+ }
+ // Old workbook or transient read failure: keep the last supported Excel view.
+ return {list:[],projection:await readYearProjection(),notice:"La plage app_FinAnnee est indisponible. La projection sélectionnée dans Excel est affichée en secours."};
+}
+function activeProjection(){
+ if(!D)return null;
+ var list=D.yearProjections||[],pref=annualPref();
+ return list.find(function(p){return p.year===pref;})||D.yearProjection||list[list.length-1]||null;
+}
+function selectAnnualYear(year){
+ year=yrYear(year);
+ if(!D||!(D.yearProjections||[]).some(function(p){return p.year===year;}))return;
+ try{LS.setItem(annualPrefKey(),String(year));}catch(e){}
+ // Update the in-memory choice as well; works even if local storage is disabled.
+ D.yearProjection=D.yearProjections.find(function(p){return p.year===year;});
+ if(TAB==="accueil")rAccueil();
+}
+function annualSelect(p){
+ var list=D.yearProjections||[];
+ if(!list.length)return "";
+ return '<div class="annual-picker"><label for="annual-year">Année à projeter</label><select id="annual-year" aria-label="Année à projeter">'+list.map(function(x){return '<option value="'+x.year+'"'+(p&&p.year===x.year?' selected':'')+'>'+x.year+'</option>';}).join("")+'</select></div>';
+}
+
 function yearHtml(){
- var p=D.yearProjection,source=p&&p.sheet?'<div class="sub" style="margin:9px 4px">Source Excel : '+esc(p.sheet)+(p.source?' · '+esc(p.source):'')+'.</div>':'';
- if(!yearReady(p))return '<h2>Projection de fin d’année</h2><div class="card pad"><div class="msg w">'+esc(yearUnavailable(p))+'</div>'+source+'<div class="sp"></div><button class="btn sec" data-act="refresh">Actualiser Excel</button></div>';
+ var p=activeProjection(),list=D.yearProjections||[],source=p&&p.sheet?'<div class="sub" style="margin:9px 4px">Source Excel : '+esc(p.sheet)+(p.source?' · '+esc(p.source):'')+'.</div>':'';
+ var h='<h2>Projection de fin d’année</h2>'+annualSelect(p);
+ if(D.yearNotice)h+='<div class="msg w" style="margin-bottom:10px">'+esc(D.yearNotice)+'</div>';
+ if(!yearReady(p))return h+'<div class="card pad"><div class="msg w">'+esc(yearUnavailable(p))+'</div>'+source+'<div class="sp"></div><button class="btn sec" data-act="refresh">Actualiser Excel</button></div>';
  var year=yrYear(p.year);
- var h='<h2>Projection de fin d’année</h2><div class="year-hero"><div class="l">'+(year?'Net prévu au 31 décembre '+year:'Net prévu en fin d’année')+'</div><div class="v" style="'+(p.total<0?'color:#ffb4a8':'')+'">'+money(p.total,true)+'</div><div class="s">'+(year?'Année sélectionnée dans Excel : '+year:'Année sélectionnée non reconnue')+'</div></div>';
+ h+='<div class="year-hero"><div class="l">'+(year?'Net prévu au 31 décembre '+year:'Net prévu en fin d’année')+'</div><div class="v" style="'+(p.total<0?'color:#ffb4a8':'')+'">'+money(p.total,true)+'</div><div class="s">'+(year?'Projection '+year+' calculée dans Excel':'Année sélectionnée non reconnue')+'</div></div>';
  if(p.status==="partial")h+='<div class="msg w" style="margin-bottom:10px">'+esc(p.reason||"Détail incomplet.")+' Le total affiché est celui d’Excel.</div>';
- h+='<div class="card year-detail">'+p.rows.map(function(r){return '<div class="kv"><span>'+esc(r.label)+'</span><b>'+money(r.amount,true)+'</b></div>';}).join("")+'<div class="kv year-total"><span>NET PRÉVU EN FIN D’ANNÉE</span><b class="'+cls(p.total)+'">'+money(p.total,true)+'</b></div></div>'+source+'<div class="sub" style="margin:9px 4px">Pour changer l’année, sélectionne-la dans Excel, enregistre, puis actualise l’appli. Les montants ne sont pas recalculés ici.</div>';
+ h+='<div class="card year-detail">'+p.rows.map(function(r){return '<div class="kv"><span>'+esc(r.label)+'</span><b>'+money(r.amount,true)+'</b></div>';}).join("")+'<div class="kv year-total"><span>NET PRÉVU EN FIN D’ANNÉE</span><b class="'+cls(p.total)+'">'+money(p.total,true)+'</b></div></div>'+source+'<div class="sub" style="margin:9px 4px">'+(list.length?'Le choix de l’année dans l’appli ne modifie pas le classeur.':"En mode secours, sélectionne l’année dans Excel, enregistre puis actualise l’appli.")+' Les montants sont ceux d’Excel.</div>';
  return h;
 }
 
 function parse(raw){
-var d={yearProjection:raw.yearProjection||null};var K={};(raw.kpi?objs(raw.kpi.values):[]).forEach(function(o){K[o["Clé"]]=o["Valeur"];});d.K=K;
+var d={yearProjection:raw.yearProjection||null,yearProjections:Array.isArray(raw.yearProjections)?raw.yearProjections:[],yearNotice:raw.yearNotice||null};var K={};(raw.kpi?objs(raw.kpi.values):[]).forEach(function(o){K[o["Clé"]]=o["Valeur"];});d.K=K;
 d.vue=(raw.vue?objs(raw.vue.values):[]).filter(function(o){return o["Compte"]!=="";});
 d.fin=(raw.fin?objs(raw.fin.values):[]).filter(function(o){return o["Regroupement"]!==""&&o["Regroupement"]!=null;});
 d.evt=(raw.evt?objs(raw.evt.values):[]).filter(function(o){return isNum(o["Date"]);});
@@ -631,9 +743,9 @@ h+=kpi("Disponible projeté fin de mois",fm,"Revenus à venir "+money(K.revenus_
 h+=kpi("Encaissements attendus",K.encaissements,"Dont sous 30 jours : "+money(K.encaissements_30j),"encaissements","");
 h+='</div>';
 
-var p=D.yearProjection,yr=yearReady(p);
+var p=activeProjection(),yr=yearReady(p);
 var state=alrState(),count=alrItems(D).filter(function(x){return !alrActive(state.get(x.key),Date.now());}).length;
-h+='<div class="home-shortcuts"><button type="button" class="home-shortcut" data-act="homeSection" data-k="projection"><span class="l">Net prévu fin '+(yr&&yrYear(p.year)?p.year:"d’année")+'</span><span class="v '+(yr?cls(p.total):"")+'">'+(yr?money(p.total):"—")+'</span><span class="s">'+(yr?'Détail de la projection':'Voir la projection')+' <span aria-hidden="true">›</span></span></button>';
+h+='<div class="home-shortcuts"><button type="button" class="home-shortcut" data-act="homeSection" data-k="projection"><span class="l">Net prévu fin '+(p&&yrYear(p.year)?p.year:"d’année")+'</span><span class="v '+(yr?cls(p.total):"")+'">'+(yr?money(p.total):"—")+'</span><span class="s">'+(yr?'Détail de la projection':'Voir la projection')+' <span aria-hidden="true">›</span></span></button>';
 h+='<button type="button" class="home-shortcut" data-act="homeSection" data-k="actions"><span class="l">Actions prioritaires</span><span class="v">'+(D.payOK?count:count+' +')+'</span><span class="s">Voir les actions et échéances <span aria-hidden="true">›</span></span></button></div>';
 return h;
 }
@@ -664,7 +776,7 @@ break;
 case "projection":
 h+=yearHtml();
 h+='<h2>Projection de fin de mois</h2><div class="card">'+kvT(D.t.prj)+'</div>';
-h+='<h2>Mon année mois par mois</h2><div class="card pad">'+tbl(D.t.ann,[0,1,2,6,7],["Mois","Base","Revenus","Perso","Reste"])+'</div>';
+h+='<h2>Mon année mois par mois</h2><div class="card pad">'+monthlyGroupedHtml(D.t.ann,"perso",[0,1,2,6,7],["Mois","Base","Revenus","Perso","Reste"])+'</div>';
 break;
 default:h+=homeOverview();
 }
@@ -1091,6 +1203,65 @@ if(!confirm((s.kind==="Dépense"&&s.o["Montant"]<0?"Annuler ce remboursement ? L
 var v=s.kind==="Dépense"?{"Date":"","Description":"","Catégorie":"","Montant":"","Compte":"","Note":""}:{"Date":"","De (compte)":"","Vers (compte)":"","Montant":"","Note":""};
 try{var info=await tinfo(s.t);if(s.kind==="Dépense"){var z=await rfReadSaved(s);if(rfHasRefunds(z,z.values[s.i]))throw new Error("Annule d’abord les remboursements liés à cette dépense.");info=z.info;}await patchRow(info,s.row,v);log("Suppression "+s.t+" ligne "+s.row);closeModal();toast("Supprimé.");await loadAll(true);SAISIES=null;rHisto();}catch(e){toast(e.message);}
 }
+// Monthly details use the actual Excel rows, including year and period totals.
+var MONTH_OPEN=new Set();
+function monthlyGroups(t){
+ var result={groups:[],period:[],other:[]};
+ if(!Array.isArray(t)||!t.length)return result;
+ var map=new Map();
+ function group(y){if(!map.has(y))map.set(y,{year:y,total:null,months:[]});return map.get(y);}
+ t.slice(1).forEach(function(row){
+  if(!Array.isArray(row)||row[0]==null||!String(row[0]).trim())return;
+  var l=yrNorm(row[0]),h=/^total\s+(?:de\s+l[' ]annee\s+)?((?:19|20|21|22)\d{2})\b/.exec(l);
+  if(h){group(+h[1]).total=row;return;}
+  if(/^total\s+(?:de\s+la\s+)?periode\b/.test(l)||/^total\s+general\b/.test(l)){result.period.push(row);return;}
+  var y=/(?:^|\D)((?:19|20|21|22)\d{2})(?:\D|$)/.exec(l);
+  if(y&&(/^(?:janv|fevr|mars|avr|mai|juin|juil|aout|sept|oct|nov|dec)/.test(l)||/^\d{4}[-/]\d{1,2}/.test(l)||/^\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(l))){group(+y[1]).months.push(row);return;}
+  result.other.push(row);
+ });
+ result.groups=Array.from(map.values()).sort(function(a,b){return a.year-b.year;});
+ return result;
+}
+function monthlyGroupedHtml(t,scope,cols,headings){
+ if(!Array.isArray(t)||!t.length)return '<div class="sub">Données mensuelles indisponibles. Actualise Excel.</div>';
+ var grouped=monthlyGroups(t);
+ if(!grouped.groups.length)return tbl(t,cols,headings);
+ function cells(r,first){
+  return cols.map(function(c,i){
+   if(i===0&&first!==undefined)return '<td>'+first+'</td>';
+   var v=r&&r[c]!=null?r[c]:"",n=num(v);
+   return '<td'+(n!=null&&n<0?' class="r"':'')+'>'+esc(v)+'</td>';
+  }).join("");
+ }
+ var h='<div class="monthly-scroll"><table class="monthly-table"><thead><tr>'+headings.map(function(h,i){return '<th>'+esc(i===0?'Année / mois':h)+'</th>';}).join("")+'</tr></thead><tbody>';
+ grouped.groups.forEach(function(g){
+  var key=scope+":"+g.year,open=MONTH_OPEN.has(key),has=g.months.length>0;
+  var label=g.total?String(g.total[0]):"Année "+g.year;
+  var title=(has?'<button type="button" class="month-toggle" data-act="monthGroup" data-key="'+esc(key)+'" aria-label="'+(open?"Replier":"Déplier")+' '+g.year+'" aria-expanded="'+open+'">'+(open?"−":"+")+'</button>':'<span class="month-toggle-empty"></span>')+'<span>'+esc(label)+'</span>';
+  var total=g.total||["","","","","","","","",""];
+  h+='<tr class="monthly-year">'+cells(total,title)+'</tr>';
+  g.months.forEach(function(row){
+   h+='<tr class="monthly-detail'+(open?"":" hide")+'" data-month-row="'+esc(key)+'">'+cells(row)+'</tr>';
+  });
+ });
+ grouped.other.forEach(function(row){h+='<tr>'+cells(row)+'</tr>';});
+ grouped.period.forEach(function(row){h+='<tr class="monthly-period">'+cells(row)+'</tr>';});
+ return h+'</tbody></table></div>';
+}
+function toggleMonthGroup(key){
+ if(!/^(?:perso|pro):(?:19|20|21|22)\d{2}$/.test(key||""))return;
+ if(MONTH_OPEN.has(key))MONTH_OPEN.delete(key);else MONTH_OPEN.add(key);
+ var open=MONTH_OPEN.has(key),year=key.split(":")[1];
+ // Update the rows in place: this does not collapse the surrounding Plus panel,
+ // reset the scrollbar, or trigger any Excel read.
+ document.querySelectorAll("[data-month-row]").forEach(function(row){
+  if(row.getAttribute("data-month-row")===key)row.classList.toggle("hide",!open);
+ });
+ document.querySelectorAll('[data-act="monthGroup"]').forEach(function(btn){
+  if(btn.getAttribute("data-key")===key){btn.textContent=open?"−":"+";btn.setAttribute("aria-expanded",String(open));btn.setAttribute("aria-label",(open?"Replier":"Déplier")+" "+year);}
+ });
+}
+
 function tbl(t,cols,hd){
 if(!Array.isArray(t))return '<div class="sub">Non disponible.</div>';
 var rows=t.filter(function(r){return Array.isArray(r)&&r[0]!=null&&String(r[0]).trim()!=="";});if(!rows.length)return '<div class="sub">Rien à afficher.</div>';
@@ -1116,11 +1287,11 @@ h+=plusSection("💼 Situation professionnelle",function(){
 var p=t.pro,x="";
 if(Array.isArray(p)&&p.length>=3&&Array.isArray(p[0])&&Array.isArray(p[1])&&Array.isArray(p[2])){[0,3,7,11].forEach(function(c){if(p[0][c])x+='<div class="kv"><span><b>'+esc(p[0][c])+'</b><br><span class="sub">'+esc(p[2][c])+'</span></span><b>'+esc(p[1][c])+'</b></div>';});}
 else x+=unavailable;
-return x+'<div class="sp"></div><div class="sub">Mois par mois (revenus nets des sources, dépenses pro)</div>'+tbl(t.ann2,[0,3,5,6,7],["Mois","ESI net","SQ net","Dép. pro","Net"]);
+return x+'<div class="sp"></div><div class="sub">Mois par mois (revenus nets des sources, dépenses pro)</div>'+monthlyGroupedHtml(t.ann2,"pro",[0,3,5,6,7],["Mois","ESI net","SQ net","Dép. pro","Net"]);
 });
 h+=plusSection("🏛️ Fiscalité et provisions",function(){return D&&data.K&&Array.isArray(data.evt)&&fails.indexOf("kpi")<0&&fails.indexOf("evt")<0?fiscHtml():unavailable;});
 h+=plusSection("📈 Patrimoine et projection",function(){return "<b>Où j'en suis</b>"+kvT(t.pat)+'<div class="sp"></div><b>Où je serai à la fin du mois</b>'+kvT(t.prj);});
-h+=plusSection("📅 Mon année mois par mois",function(){return tbl(t.ann,[0,1,2,6,7],["Mois","Base","Revenus","Perso","Reste"]);});
+h+=plusSection("📅 Mon année mois par mois",function(){return monthlyGroupedHtml(t.ann,"perso",[0,1,2,6,7],["Mois","Base","Revenus","Perso","Reste"]);});
 h+=plusSection("📋 Journal de cet appareil",function(){
 var j=JSON.parse(LS.getItem("journal")||"[]");
 if(!Array.isArray(j))throw new Error("Journal invalide");
@@ -1150,8 +1321,9 @@ $("resFichiers").innerHTML=h||'<div class="li">Aucun fichier Excel ni dossier ic
 }catch(e){say(e.message,"e");}
 }
 function pick(id,nom){if(!id){say("Aucun fichier sélectionné.","e");return;}
-FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};HOME="overview";LS.removeItem("cache212");
+FILE=id;sessionId=null;D=null;HIST=null;SAISIES=null;TINFO={};AUX={};HOME="overview";MONTH_OPEN.clear();LS.removeItem("cache212");
 LS.setItem("fileId",id);LS.setItem("fileName",nom||id);$("choixFichier").classList.add("hide");startApp();}
+document.addEventListener("change",function(ev){if(ev.target&&ev.target.id==="annual-year")selectAnnualYear(ev.target.value);});
 document.addEventListener("click",function(ev){
 var t=ev.target.closest("[data-act],[data-tab]");if(!t)return;
 if(t.hasAttribute("data-tab")){if(t.getAttribute("data-tab")==="accueil")HOME="overview";goTab(t.getAttribute("data-tab"));return;}
@@ -1164,6 +1336,7 @@ case "browse":browse(g("i")||undefined);break;
 case "clic":var x=LISTE[+g("i")];if(x.folder)browse(x.id);else pick(x.id,x.name);break;
 case "pickId":var v=$("fid").value.trim();if(!v)say("Colle l'ID du fichier.","e");else pick(v,"Fichier (ID)");break;
 case "homeSection":goHome(g("k"));break;
+case "monthGroup":toggleMonthGroup(g("key"));break;
 case "compo":compo(g("k"));break;
 case "closeModal":closeModal();break;
 case "fiche":ficheCompte(g("c"));break;
@@ -1194,7 +1367,7 @@ case "hxSave":hxSave();break;
 case "editS":editS(+g("k"));break;
 case "saveS":saveS(+g("k"));break;
 case "delS":delS(+g("k"));break;
-case "changeFile":LS.removeItem("fileId");FILE=null;D=null;showSetup(true);break;
+case "changeFile":LS.removeItem("fileId");FILE=null;D=null;MONTH_OPEN.clear();showSetup(true);break;
 case "refreshHard":LS.removeItem("cache212");D=null;TINFO={};AUX={};loadAll(true);break;
 case "logout":if(pca)pca.logoutRedirect({account:account,postLogoutRedirectUri:REDIR});else say("Aucune session Microsoft active.","w");break;
 case "reset":if(confirm("Effacer tous les réglages de cet appareil ?")){LS.clear();location.reload();}break;
