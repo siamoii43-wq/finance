@@ -53,6 +53,18 @@ h2 small{font-weight:500;text-transform:none;letter-spacing:0;color:var(--mut)}
 .alert .alr-link{display:flex;gap:10px;align-items:flex-start;flex:1;min-width:0;cursor:pointer}
 .alert .alr-menu{border:0;background:#e8edf5;color:#16325c;border-radius:8px;font:inherit;font-weight:700;padding:7px 10px;min-width:36px;cursor:pointer}
 .alert .alr-menu:disabled{opacity:.5;cursor:default}
+.priority-item{padding:12px 0;border-bottom:1px solid var(--line)}
+.priority-item:last-child{border-bottom:0}
+.priority-head{display:flex;gap:9px;align-items:flex-start}
+.priority-head .dot{flex:none;margin-top:5px}
+.priority-copy{flex:1;min-width:0;overflow-wrap:anywhere}
+.priority-copy b{display:block;font-size:14px;line-height:1.3}
+.priority-copy .sub{margin-top:4px;line-height:1.4}
+.priority-amount{white-space:nowrap;display:inline-block;font-variant-numeric:tabular-nums}
+.priority-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;padding-left:17px}
+.priority-actions .btn{width:auto;max-width:100%;min-width:0;white-space:normal;line-height:1.25;font-size:12px;padding:7px 10px}
+.priority-actions .alr-menu{margin-left:auto;border:0;background:#e8edf5;color:#16325c;border-radius:8px;font:inherit;font-weight:700;padding:7px 10px;min-width:36px;cursor:pointer}
+
 .dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex:none}
 .dot.rouge{background:var(--bad)}.dot.orange{background:var(--warn)}.dot.vert{background:var(--ok)}
 .chip{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:20px;background:#e8ecf3;color:var(--mut);vertical-align:middle}
@@ -198,7 +210,7 @@ header{margin-left:-210px;padding-left:226px}
 var LS=window.localStorage;
 var GRAPH="https://graph.microsoft.com/v1.0";
 var SCOPES=["Files.ReadWrite","User.Read"];
-var VERSION="2.7.0";
+var VERSION="2.7.1";
 var REDIR=(location.origin+location.pathname).replace(/index\.html$/,"");
 var pca=null,account=null,sessionId=null,FILE=LS.getItem("fileId");
 var D=null,HIST=null,SAISIES=null,TAB="accueil",HOME="overview",loading=false,saving=false;
@@ -893,7 +905,7 @@ if(!D){if(TAB==="histo")$("v-histo").innerHTML='<div class="card pad">Chargement
 if(TAB==="accueil")rAccueil();else if(TAB==="comptes")rComptes();else if(TAB==="ajouter")rAjouter();else if(TAB==="histo")rHisto();
 }
 function openModal(html){$("sheet").innerHTML=html;$("modal").classList.remove("hide");document.body.style.overflow="hidden";}
-function closeModal(){HXseq++;$("modal").classList.add("hide");document.body.style.overflow="";}
+function closeModal(){HXseq++;ACT271=null;$("modal").classList.add("hide");document.body.style.overflow="";}
 function sheetHead(t){return '<div class="grab"><b>'+esc(t)+'</b><button class="ibtn" style="background:#dfe5ef;color:#16325c" data-act="closeModal">✕</button></div>';}
 var ICONS={"Compte chèques":"🏦","Compte pro":"💼","Épargne":"💰","Comptant":"💵","Carte de crédit":"💳"};
 // Alertes : preferences uniquement, jamais de modification de app_Alertes.
@@ -911,38 +923,105 @@ function alrState(){return alrLatest(alrStore().events);}
 function excelRangeValid(raw,headers){return !!(raw&&Array.isArray(raw.values)&&raw.values.length&&Array.isArray(raw.values[0])&&headers.every(function(h){return raw.values[0].indexOf(h)>=0;})&&raw.values.every(function(r){return Array.isArray(r)&&!r.some(function(v){return typeof v==="string"&&/^#(?:REF!|VALUE!|VALEUR!|CALC!|SPILL!|PROPAGATION!|N\/A|DIV\/0!|NAME\?|NOM\?|NUM!|NULL!|CONNECT!|BUSY!)/i.test(v);});}));}
 function payValid(raw){if(!excelRangeValid(raw,["Dette","Échéance","Montant","Compte","Jours","Niveau"]))return false;return objs(raw.values).every(function(o){return !String(o["Dette"]||"").trim()||(isNum(o["Échéance"])&&o["Échéance"]>0&&isNum(o["Montant"])&&o["Montant"]>0&&isNum(o["Jours"]));});}
 function payKey(p){return JSON.stringify(["dette",JSON.stringify([p["Dette"],p["Échéance"],p["Montant"],p["Compte"]||""]), "À payer : "+p["Dette"]+" — "+money(p["Montant"],true)+" · "+fdate(p["Échéance"],true)]);}
-function alrRegular(d){return (d.alr||[]).filter(function(a){var t=alrText(a);return !(d.payOK&&d.pay.length&&(/À PAYER maintenant/i.test(t)||/paiement\(s\) perso dans les 7/i.test(t)));});}
+function alrRegular(d){return (d.alr||[]).filter(function(a){var t=alrText(a);return !(d.payOK&&d.pay.length&&(/À PAYER maintenant/i.test(t)));});}
 function alrItems(d){return alrRegular(d).map(function(a){return {key:alrKey(a),a:a};}).concat((d.pay||[]).map(function(p){return {key:payKey(p),p:p};}));}
 function alrRefresh(raw,d){var aok=excelRangeValid(raw.alr,["Niveau","Texte","Cible"]),pok=d.payOK,x=alrStore(),present=new Set((d.alr||[]).map(alrKey).concat(d.pay.map(payKey)));alrLatest(x.events).forEach(function(e,k){var p=alrParts(k);if(e.mode==="change"&&(p[0]==="dette"?pok:aok)&&!present.has(k))alrQueue(x,k,"show");});alrSave(x);}
 function alrIgnored(){return Array.from(alrState().values()).filter(function(e){return alrActive(e,Date.now());}).sort(function(a,b){return b.at-a.at;});}
 function alrLabel(e){return e.mode==="change"?"Jusqu’à un changement de situation":"Jusqu’au "+new Date(e.until).toLocaleString("fr-CA",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});}
-function alrHtml(){var state=alrState(),items=alrItems(D),visible=items.filter(function(x){return !alrActive(state.get(x.key),Date.now());});
- var h=visible.map(function(x){var menu='<button class="alr-menu" data-act="alrMenu" data-key="'+esc(x.key)+'" aria-label="Ignorer cette action">⋯</button>';
- if(x.p){var p=x.p,j=p["Jours"],when=j<0?"en retard de "+(-j)+" j":j===0?"aujourd’hui":"dans "+j+" j";return '<div class="pay"><span class="dot '+(j<0?"rouge":"orange")+'"></span><div class="t"><b>À payer : '+esc(p["Dette"])+' — '+money(p["Montant"],true)+'</b><span>'+fdate(p["Échéance"],true)+' · '+when+' · '+esc(p["Compte"]||"Compte non renseigné")+'</span></div><button class="btn mini ok" data-act="payDette" data-key="'+esc(x.key)+'">Payer</button>'+menu+'</div>';}
- var a=x.a;return '<div class="alert"><div class="alr-link" data-act="goto" data-to="'+esc(a["Cible"])+'"><span class="dot '+esc(a["Niveau"])+'"></span><span>'+esc(alrText(a))+'</span></div>'+menu+'</div>';}).join("");
+// Priority actions use the already-calculated Excel amounts. No thousands separator in these cards.
+var ACT_NF=new Intl.NumberFormat("fr-CA",{style:"currency",currency:"CAD",minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:false});
+function actMoney(n){return yrNumber(n)?ACT_NF.format(n).replace(/[\u00a0\u202f]/g," "):"—";}
+function actText(t){return String(t||"").replace(/(\d)[ \u00a0\u202f]+(?=\d{3}(?!\d))/g,"$1");}
+function actCardFor(a,d){
+ if(!a||String(a["Cible"]||"").trim()!=="comptes")return null;
+ var t=alrText(a),v=(d.vue||[]).filter(function(v){return v["Type"]==="Carte de crédit"&&v["Compte"]&&t.indexOf("Carte "+v["Compte"]+" : ")===0;});
+ return v.length===1?v[0]:null;
+}
+function actCardReady(v){return !!(v&&yrNumber(v["Reste à payer"])&&v["Reste à payer"]>0&&yrNumber(v["Date du relevé"])&&v["Date du relevé"]>0&&v["Date du relevé"]<=todaySerial()&&yrNumber(v["Date limite"])&&v["Date limite"]>=v["Date du relevé"]);}
+function actWhen(j){return yrNumber(j)?(j<0?"En retard de "+(-j)+" j":j===0?"Aujourd’hui":"Dans "+j+" j"):"";}
+function actButton(action,key,label,style){return '<button type="button" class="btn mini '+(style||"sec")+'" data-act="'+action+'" data-key="'+esc(key)+'">'+esc(label)+'</button>';}
+function actPriority(level,title,sub,buttons,menu){
+ return '<div class="priority-item"><div class="priority-head"><span class="dot '+esc(level||"orange")+'"></span><div class="priority-copy"><b>'+title+'</b>'+(sub?'<div class="sub">'+sub+'</div>':'')+'</div></div><div class="priority-actions">'+buttons+menu+'</div></div>';
+}
+function actRegularKind(a){
+ var t=yrNorm(alrText(a)),target=String(a["Cible"]||"").trim();
+ if(t.indexOf("ton argent reellement disponible est negatif")===0)return "available";
+ if(/^ecart de .* au dernier rapprochement :/.test(t))return "reconcile";
+ if(/ajouter le justificatif/.test(t))return "just";
+ if(/encaissement\(s\) professionnel\(s\) a verifier|relancer .*facture\(s\) en retard/.test(t))return "enc";
+ if(/provisions insuffisantes|reserves insuffisantes|compte pro.*manque/.test(t))return "fiscal";
+ if(/budget depasse|presque au plafond/.test(t))return "budget";
+ if(/dette\(s\)|onglet dettes|le paiement ne couvre pas/.test(t))return "debts";
+ if(/paiement\(s\) perso dans les 7|a payer maintenant/.test(t))return "due";
+ if(/approuver .*prestation\(s\)|emettre la facture|verifier .*facture\(s\)/.test(t))return "excel";
+ if(target==="comptes")return "accounts";
+ if(target==="professionnel")return "professional";
+ if(target==="personnel")return "budget";
+ return "overview";
+}
+function alrHtml(){
+ var state=alrState(),items=alrItems(D),visible=items.filter(function(x){return !alrActive(state.get(x.key),Date.now());});
+ var h=visible.map(function(x){
+  var menu='<button type="button" class="alr-menu" data-act="alrMenu" data-key="'+esc(x.key)+'" aria-label="Ignorer cette action">⋯</button>';
+  if(x.p){var p=x.p,j=p["Jours"];return actPriority(j<0?"rouge":p["Niveau"]||"orange",esc(p["Dette"])+ ' · <span class="priority-amount">'+esc(actMoney(p["Montant"]))+'</span>',esc(fdate(p["Échéance"],true)+' · '+actWhen(j)+' · '+(p["Compte"]||"Compte non renseigné")),actButton("payDette",x.key,"Payer","ok"),menu);}
+  var a=x.a,v=actCardFor(a,D);
+  if(v){
+   var ready=actCardReady(v),msg="Relevé du "+fdate(v["Date du relevé"],true);
+   if(ready)msg+=" · à régler avant le "+fdate(v["Date limite"],true)+(actWhen(v["Jours avant échéance"])?" · "+actWhen(v["Jours avant échéance"]):"");
+   else msg+=" · date limite ou données du relevé incohérentes. Vérifie le relevé.";
+   var title=esc(v["Compte"])+' · <span class="priority-amount">'+esc(actMoney(v["Reste à payer"]))+'</span>';
+   var controls=(ready?actButton("actCardPay",x.key,"Payer","ok"):"")+actButton("actReleve",x.key,ready?"Corriger le relevé":"Régulariser le relevé");
+   return actPriority(a["Niveau"],title,esc(msg),controls,menu);
+  }
+  var k=actRegularKind(a),label={available:"Voir le détail",reconcile:"Vérifier le compte",just:"Régulariser",enc:"Vérifier les encaissements",fiscal:"Voir les réserves",budget:"Voir le budget",debts:"Voir les dettes",due:"Voir les échéances",excel:"Voir la procédure",accounts:"Voir les comptes",professional:"Situation pro",overview:"Voir le détail"}[k];
+  var title=actText(alrText(a));
+  // The exact amount is available as a numeric KPI, not the rounded sentence from Excel.
+  if(k==="available"&&D.K&&yrNumber(D.K.disponible))title="Argent réellement disponible : "+actMoney(D.K.disponible);
+  return actPriority(a["Niveau"],esc(title),"",actButton("actRegular",x.key,label),menu);
+ }).join("");
  var n=items.length-visible.length;if(!D.payOK)h='<div class="msg w">Échéances détaillées indisponibles : vérifie app_APayer dans Excel. Les alertes générales restent visibles.</div>'+h;
  if(!h)h='<div class="alert"><span class="dot vert"></span><span class="g"><b>'+(n?"Aucune action prioritaire visible.":"Aucune action prioritaire.")+'</b></span></div>';
- if(n)h+='<div class="sub" style="padding:8px 0"><button class="btn sec" data-act="alrList">'+n+' action'+(n>1?"s ignorées":" ignorée")+' · Gérer</button></div>';return h;}
-function alrMenu(key){if(!D||!alrItems(D).some(function(a){return a.key===key;}))return toast("Alerte modifiée. Actualise.");var p=alrParts(key);openModal(sheetHead("Ignorer une action")+'<div class="card pad">'+esc(p[2])+'</div><div class="sp"></div>'+[["24h","Ignorer pendant 24 heures"],["7j","Ignorer pendant 7 jours"],["change","Ignorer jusqu’à un changement de situation"]].map(function(v){return '<button class="btn sec" data-act="alrSet" data-key="'+esc(key)+'" data-mode="'+v[0]+'">'+v[1]+'</button><div class="sp"></div>';}).join("")+'<div class="sub">Masquage local uniquement. Aucun paiement ni calcul Excel n’est modifié.</div>');}
-function alrListHtml(){var items=alrIgnored();return '<div class="sub">Préférences enregistrées uniquement sur cet appareil.</div><div class="sp"></div>'+(items.length?items.map(function(e){var p=alrParts(e.key);return '<div class="kv"><span>'+esc(p[2])+'<br><span class="sub">'+esc(alrLabel(e))+'</span></span><button class="btn sec" style="width:auto" data-act="alrSet" data-mode="show" data-key="'+esc(e.key)+'">Réactiver</button></div>';}).join(""):'<div class="sub">Aucune action ignorée.</div>');}
+ if(n)h+='<div class="sub" style="padding:8px 0"><button class="btn sec" data-act="alrList">'+n+' action'+(n>1?"s ignorées":" ignorée")+' · Gérer</button></div>';return h;
+}
+
+function alrMenu(key){if(!D||!alrItems(D).some(function(a){return a.key===key;}))return toast("Alerte modifiée. Actualise.");var p=alrParts(key);openModal(sheetHead("Ignorer une action")+'<div class="card pad">'+esc(actText(p[2]))+'</div><div class="sp"></div>'+[["24h","Ignorer pendant 24 heures"],["7j","Ignorer pendant 7 jours"],["change","Ignorer jusqu’à un changement de situation"]].map(function(v){return '<button class="btn sec" data-act="alrSet" data-key="'+esc(key)+'" data-mode="'+v[0]+'">'+v[1]+'</button><div class="sp"></div>';}).join("")+'<div class="sub">Masquage local uniquement. Aucun paiement ni calcul Excel n’est modifié.</div>');}
+function alrListHtml(){var items=alrIgnored();return '<div class="sub">Préférences enregistrées uniquement sur cet appareil.</div><div class="sp"></div>'+(items.length?items.map(function(e){var p=alrParts(e.key);return '<div class="kv"><span>'+esc(actText(p[2]))+'<br><span class="sub">'+esc(alrLabel(e))+'</span></span><button class="btn sec" style="width:auto" data-act="alrSet" data-mode="show" data-key="'+esc(e.key)+'">Réactiver</button></div>';}).join(""):'<div class="sub">Aucune action ignorée.</div>');}
 function alrList(){openModal(sheetHead("Actions ignorées")+alrListHtml());}
 function alrSet(key,mode){if(!alrParts(key)||["24h","7j","change","show"].indexOf(mode)<0)return;if(mode!=="show"&&(!D||!alrItems(D).some(function(a){return a.key===key;})))return toast("Alerte modifiée. Actualise.");var fromList=mode==="show"&&!$("modal").classList.contains("hide");try{var x=alrStore();alrQueue(x,key,mode);alrSave(x);closeModal();render();if(fromList)alrList();toast(mode==="show"?"Action réactivée":"Action ignorée · cet appareil");}catch(e){say("Impossible d’enregistrer la préférence : "+e.message,"e");}}
-function formPay(key){var p=D&&D.pay.find(function(x){return payKey(x)===key;});if(!p)return toast("Échéance modifiée. Actualise.");
- openModal(sheetHead("Confirmer le paiement — "+p["Dette"])+'<div class="card pad"><div style="font-size:30px;font-weight:800">'+money(p["Montant"],true)+'</div><div class="kv"><span>Échéance à couvrir</span><b>'+fdate(p["Échéance"],true)+'</b></div><div class="kv"><span>Compte de paiement</span><b>'+esc(p["Compte"]||"Non renseigné")+'</b></div><p class="sub">Paie d’abord auprès du prêteur. Cette confirmation ne déclenche pas de transfert bancaire : elle avance uniquement l’échéance de référence dans Excel.</p><button class="btn ok" data-act="confirmPay" data-key="'+esc(key)+'" '+(!p["Compte"]?"disabled":"")+'>J’ai payé cette échéance</button>'+(!p["Compte"]?'<div class="msg w">Renseigne le compte de paiement dans Excel avant de confirmer.</div>':'')+'</div>');}
-async function confirmPay(key){if(saving||loading)return toast("Actualisation en cours. Réessaie.");var p=D&&D.pay.find(function(x){return payKey(x)===key;});if(!p||!p["Compte"])return toast("Échéance indisponible. Actualise.");
- if(!confirm("Confirmer que tu as déjà payé "+p["Dette"]+" ("+money(p["Montant"],true)+"), échéance du "+fdate(p["Échéance"],true)+" ?"))return;
- var file=FILE,b=document.querySelector('[data-act="confirmPay"]');saving=true;if(b)b.disabled=true;try{
- var fresh=await gfetch(WB("/names/app_APayer/range?$select=values"));if(!payValid(fresh)||!objs(fresh.values).some(function(x){return payKey(x)===key;}))throw new Error("L’échéance a changé ou a déjà été payée. Actualise avant de réessayer.");
- var z=await hxRead({t:"tblDettes"}),h=z.info.headers,di=h.indexOf("Dette"),ri=h.indexOf("Échéance de référence (déjà payée)"),ni=h.indexOf("Prochaine échéance"),mi=h.indexOf("Mode de paiement"),ci=h.indexOf("Compte de paiement"),pi=h.indexOf("Paiement");
- if([di,ri,ni,mi,ci,pi].some(function(i){return i<0;}))throw new Error("Structure de tblDettes non reconnue. Aucune écriture.");
- var matches=[];z.values.forEach(function(r,i){if(r[di]===p["Dette"])matches.push(i);});if(matches.length!==1)throw new Error("Dette absente ou en double. Aucune écriture.");
- var i=matches[0],r=z.values[i],ref=r[ri];if(hxFormula(z.formulas[i][ri]))throw new Error("La référence est une formule. Aucune écriture.");
- if(isNum(ref)&&ref>=p["Échéance"])throw new Error("Échéance déjà confirmée. Actualise.");
- if(FILE!==file||r[mi]==="Prélèvement automatique"||r[ni]!==p["Échéance"]||r[ci]!==p["Compte"]||!equalCell(r[pi],p["Montant"]))throw new Error("Les données de la dette ont changé. Aucune écriture.");
- await patchRow(z.info,z.info.hr+1+i,{"Échéance de référence (déjà payée)":p["Échéance"]});
- try{log("Échéance confirmée : "+p["Dette"]+" · "+fdate(p["Échéance"],true));}catch(e){}
- HIST=null;SAISIES=null;closeModal();toast("Paiement confirmé dans Excel.");saving=false;await loadAll(true);
- }catch(e){toast(e.message);}finally{saving=false;if(b)b.disabled=false;}}
+function formPay(key){
+ var p=D&&D.pay.find(function(x){return payKey(x)===key;});if(!p)return toast("Échéance modifiée. Actualise.");
+ openModal(sheetHead("Confirmer le paiement — "+p["Dette"])+'<div class="card pad"><div style="font-size:30px;font-weight:800" class="priority-amount">'+esc(actMoney(p["Montant"]))+'</div><div class="kv"><span>Échéance à couvrir</span><b>'+fdate(p["Échéance"],true)+'</b></div><div class="kv"><span>Compte de paiement</span><b>'+esc(p["Compte"]||"Non renseigné")+'</b></div><label for="act-debt-date">Payé le (date réelle)</label><input id="act-debt-date" type="date" value="'+todayIso()+'" max="'+todayIso()+'"><p class="sub">Paie d’abord auprès du prêteur. Cette confirmation inscrit l’échéance et la date réelle « Payé le » dans Dettes. Excel calcule ensuite l’historique, les soldes et l’échéance suivante ; aucun transfert bancaire n’est déclenché.</p><button type="button" class="btn ok" data-act="confirmPay" data-key="'+esc(key)+'" '+(!p["Compte"]?"disabled":"")+'>J’ai payé cette échéance</button>'+(!p["Compte"]?'<div class="msg w">Renseigne le compte de paiement dans Excel avant de confirmer.</div>':'')+'<div id="act-debt-msg" class="sub"></div></div>');
+}
+async function confirmPay(key){
+ if(saving||loading)return toast("Actualisation en cours. Réessaie.");
+ var p=D&&D.pay.find(function(x){return payKey(x)===key;});if(!p||!p["Compte"])return toast("Échéance indisponible. Actualise.");
+ var input=$("act-debt-date"),date=input&&periodIso(input.value);
+ if(!date||date>todayIso())return toast("Indique la date réelle du paiement, au plus tard aujourd’hui.");
+ if(!confirm("Confirmer que tu as déjà payé "+p["Dette"]+" ("+actMoney(p["Montant"])+") le "+date+" ?"))return;
+ var file=FILE,b=document.querySelector('[data-act="confirmPay"]'),msg=$("act-debt-msg");saving=true;if(b)b.disabled=true;
+ try{
+  var fresh=await gfetch(WB("/names/app_APayer/range?$select=values"));if(!payValid(fresh)||!objs(fresh.values).some(function(x){return payKey(x)===key;}))throw new Error("L’échéance a changé ou a déjà été payée. Actualise avant de réessayer.");
+  var cfg={t:"tblDettes"},z=await hxRead(cfg),h=z.info.headers,di=h.indexOf("Dette"),ri=h.indexOf("Échéance de référence (déjà payée)"),ni=h.indexOf("Prochaine échéance"),mi=h.indexOf("Mode de paiement"),ci=h.indexOf("Compte de paiement"),pi=h.indexOf("Paiement"),pli=h.indexOf("Payé le"),counted=h.indexOf("Dernier paiement compté le (calculé)");
+  if([di,ri,ni,mi,ci,pi].some(function(i){return i<0;}))throw new Error("Structure de tblDettes non reconnue. Aucune écriture.");
+  if(pli<0||counted<0)throw new Error("Le classeur ne contient pas encore les nouvelles colonnes « Payé le » et « Dernier paiement compté le (calculé) ». Mets Excel à jour avant de confirmer.");
+  var matches=[];z.values.forEach(function(r,i){if(r[di]===p["Dette"])matches.push(i);});if(matches.length!==1)throw new Error("Dette absente ou en double. Aucune écriture.");
+  var i=matches[0],r=z.values[i],ref=r[ri],ds=serial(date);
+  if(hxFormula(z.formulas[i][ri])||hxFormula(z.formulas[i][pli]))throw new Error("Une cellule de saisie contient une formule. Aucune écriture.");
+  if(isNum(ref)&&ref>=p["Échéance"])throw new Error("Échéance déjà confirmée. Actualise.");
+  if(isNum(ref)&&ds<=ref)throw new Error("Cette date est au plus tard celle de l’échéance déjà confirmée. Le classeur ne conserve qu’une date réelle par dette ; vérifie les dates dans Excel.");
+  if(FILE!==file||yrNorm(r[mi])!=="manuel"||r[ni]!==p["Échéance"]||r[ci]!==p["Compte"]||!equalCell(r[pi],p["Montant"]))throw new Error("Les données de la dette ont changé, ou le mode n’est pas manuel. Aucune écriture.");
+  var reread=await hxRead(cfg);
+  if(FILE!==file||!v27SameHeader(z,reread)||!reread.values[i]||!hxSameSnapshot(hxSnapshot(r,z.formulas[i]),hxSnapshot(reread.values[i],reread.formulas[i]))||reread.values[i][ni]!==p["Échéance"]||reread.values.filter(function(x){return x[di]===p["Dette"];}).length!==1)throw new Error("La dette a changé. Aucune écriture.");
+  await v27Patch(reread,i,[{c:ri,v:p["Échéance"]},{c:pli,v:ds}],file);
+  var dateOK=false;
+  try{var after=await hxRead(cfg),m=after.values.filter(function(x){return x[di]===p["Dette"];});dateOK=v27SameHeader(reread,after)&&m.length===1&&m[0][counted]===ds;}catch(e){}
+  try{log("Échéance confirmée : "+p["Dette"]+" · payé le "+date);}catch(e){}
+  HIST=null;SAISIES=null;closeModal();saving=false;var ok=await loadAll(true);
+  if(!dateOK||!ok){toast("Les deux dates ont été enregistrées. Vérifie l’historique et le solde après recalcul d’Excel.");if(!dateOK)say("Excel n’a pas confirmé la date calculée du paiement. Ne saisis pas une dépense en double.","w");}
+  else toast("Paiement confirmé dans Excel à la date réelle.");
+ }catch(e){if(msg)msg.textContent=e.message;toast(e.message);}finally{saving=false;if(b)b.disabled=false;}
+}
+
 var HOME_SECTIONS=[["overview","Aperçu"],["actions","Actions et échéances"],["accounts","Comptes et cartes"],["debts","Dettes"],["budget","Budget"],["projection","Projections"],["fiscal","Fiscalité et réserves"],["income","Revenus par source"],["work","Paramètres pro"]];
 function goHome(k){
 if(!HOME_SECTIONS.some(function(s){return s[0]===k;}))return;
@@ -1136,7 +1215,8 @@ openModal(sheetHead("Relevé — "+name)+'<div class="card pad"><label for="r-d"
 }
 async function saveReleve(name){
 var d=$("r-d").value,s=parseFloat($("r-s").value),l=$("r-l").value;
-if(!d||isNaN(s)||!l){toast("Date du relevé, solde et date limite sont obligatoires.");return;}
+if(!periodIso(d)||!isNum(s)||!periodIso(l)){toast("Date du relevé, solde et date limite sont obligatoires.");return;}
+if(l<d){toast("La date limite ne peut pas précéder le relevé.");return;}
 var vals={"Compte":name,"Date du relevé":serial(d),"Solde du relevé":s,"Paiement minimum":$("r-m").value===""?"":parseFloat($("r-m").value),"Date limite de paiement":serial(l),"Date du prochain relevé (si connue)":$("r-n").value?serial($("r-n").value):""};
 var b=document.querySelector('[data-act="saveReleve"]');b.disabled=true;
 try{
@@ -1789,6 +1869,188 @@ async function v27SaveEdit(remove){
  finally{saving=false;if(b)b.disabled=false;}
 }
 
+// Priority actions write only validated input cells in the workbook's existing tables.
+var ACT271=null;
+function actAlert(key){return D&&alrItems(D).find(function(x){return x.key===key&&x.a;});}
+function actStart(kind,extra){var s=Object.assign({kind:kind,file:FILE},extra||{});ACT271=s;return s;}
+function actCurrent(s){return ACT271===s&&FILE===s.file&&!$("modal").classList.contains("hide");}
+function actError(s,e){if(actCurrent(s)){var m=$("act-msg");if(m)m.textContent=e.message||String(e);toast(e.message||String(e));}}
+async function actDone(s,message){
+ HIST=null;SAISIES=null;
+ if(actCurrent(s))closeModal();
+ saving=false;var ok=await loadAll(true);
+ toast(ok?message:"Saisie enregistrée. Actualise Excel pour vérifier les résultats.");
+}
+function actShowLoading(s,title){openModal(sheetHead(title)+'<div class="card pad sub">Lecture dans Excel…</div>');}
+function actDateInput(id,label,value,max){return '<label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" type="date" value="'+esc(value||"")+'"'+(max?' max="'+esc(max)+'"':'')+'>';}
+function actNumInput(id,label,value){return '<label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" type="number" inputmode="decimal" step="0.01" value="'+esc(value==null?"":value)+'">';}
+function actPaidDate(id){
+ var e=$(id),v=e&&periodIso(e.value);
+ if(!v||v>todayIso())throw new Error("Indique une date de paiement réelle, au plus tard aujourd’hui.");
+ return serial(v);
+}
+function actInputMoney(id,allowZero,optional){
+ var e=$(id),raw=e&&e.value;
+ if(!e||(e.validity&&e.validity.badInput))throw new Error("Montant invalide.");
+ if(raw===""&&optional)return "";
+ var n=v27ValidMoney(raw);if(!allowZero&&n<=0)throw new Error("Entre un montant supérieur à zéro.");return n;
+}
+function actFindAccount(vue,name){var r=vue.filter(function(v){return v["Compte"]===name;});return r.length===1?r[0]:null;}
+function actCardSnapshot(v){return ["Compte","Type","Date du relevé","Solde du relevé","Date limite","Reste à payer","Paiements depuis le relevé","Paiement minimum"].map(function(h){return v[h]==null?"":v[h];});}
+function actCardPay(key){
+ if(saving||loading)return toast("Actualisation en cours. Réessaie.");
+ var x=actAlert(key),c=x&&actCardFor(x.a,D);if(!actCardReady(c))return toast("Le relevé est indisponible ou incohérent. Régularise-le d’abord.");
+ var accounts=D.vue.filter(function(v){return v["Compte"]&&v["Type"]!=="Carte de crédit"&&v["Groupe"]!=="Cartes de crédit"&&v["Compte"]!==c["Compte"];});
+ var s=actStart("card",{card:c["Compte"],snapshot:actCardSnapshot(c),token:tok()});
+ openModal(sheetHead("Enregistrer le paiement · "+s.card)+'<div class="card pad"><div class="kv"><span>Solde du relevé</span><b>'+esc(actMoney(c["Solde du relevé"]))+'</b></div><div class="kv"><span>Déjà payé depuis le relevé</span><b>'+esc(actMoney(c["Paiements depuis le relevé"]))+'</b></div><div class="kv"><span>Reste à payer (Excel)</span><b>'+esc(actMoney(c["Reste à payer"]))+'</b></div><div class="kv"><span>Date limite</span><b>'+fdate(c["Date limite"],true)+'</b></div>'+(yrNumber(c["Paiement minimum"])?'<div class="kv"><span>Minimum indiqué au relevé</span><b>'+esc(actMoney(c["Paiement minimum"]))+'</b></div>':'')+'<label for="act-card-from">Compte ayant payé</label><select id="act-card-from"><option value="">Choisis le compte</option>'+accounts.map(function(v){return '<option value="'+esc(v["Compte"])+'">'+esc(v["Compte"])+'</option>';}).join("")+'</select>'+actNumInput("act-card-amount","Montant réellement payé ($)",c["Reste à payer"])+actDateInput("act-card-date","Date réelle du paiement",todayIso(),todayIso())+'<div class="sub" style="margin:10px 0">Effectue d’abord le paiement auprès de ta banque. Un paiement total ou partiel sera enregistré dans Virements, jamais comme une nouvelle dépense. Excel recalculera le reste du relevé et les soldes.</div><button type="button" class="btn ok" data-act="actCardSave">J’ai effectué ce paiement</button><div id="act-msg" class="sub"></div></div>');
+}
+async function actFreshVue(){
+ var raw=await gfetch(WB("/names/app_Vue/range?$select=values"));if(!excelRangeValid(raw,["Compte","Type","Date du relevé","Solde du relevé","Date limite","Reste à payer","Paiements depuis le relevé","Paiement minimum"]))throw new Error("Impossible de vérifier les données de carte dans app_Vue.");
+ return objs(raw.values);
+}
+// Safe append using the existing input schema, formula protection, readback, and idempotent note.
+async function actAppend(table,keyLabel,values,duplicateLabels,tokenLabel,file){
+ var cfg={t:table},z=await hxRead(cfg),map=mappedVals(z.info,values),labels=Object.keys(map);
+ if(labels.length!==Object.keys(values).length)throw new Error("Colonnes de saisie non reconnues. Aucune écriture.");
+ var indices=v27Required(z.info,labels),key=v27Required(z.info,[keyLabel])[0],dups=duplicateLabels.map(function(l){var p={};p[l]=values[l];var mapped=Object.keys(mappedVals(z.info,p));if(mapped.length!==1)throw new Error("Colonne de contrôle absente.");return [v27Required(z.info,mapped)[0],values[l]];});
+ var tc=-1,tv=null;if(tokenLabel){var p={};p[tokenLabel]=values[tokenLabel];var h=Object.keys(mappedVals(z.info,p));tc=v27Required(z.info,h)[0];tv=values[tokenLabel];}
+ function check(a){if(tc>=0){var hits=a.values.filter(function(r){return r[tc]===tv;});if(hits.length){if(hits.length===1&&indices.every(function(c,i){return hxSame(hits[0][c],map[labels[i]]);}))return true;throw new Error("Une saisie partielle existe dans Excel. Vérifie avant de réessayer.");}}
+  if(a.values.some(function(r){return dups.length&&dups.every(function(x){return hxSame(r[x[0]],x[1]);});}))throw new Error("Une opération identique existe déjà dans Excel. Vérifie l’historique avant de réessayer.");
+  return false;
+ }
+ if(check(z))return;
+ var i=z.values.findIndex(function(r){return v27Empty(r[key]);});if(i<0)throw new Error("Tableau plein. Agrandis-le dans Excel.");
+ if(indices.some(function(c){return !v27Empty(z.values[i][c])||hxFormula(z.formulas[i][c]);})||z.values[i].some(function(v,c){return !v27Empty(v)&&!hxFormula(z.formulas[i][c]);}))throw new Error("La première ligne libre contient une saisie ou une formule protégée. Aucune écriture.");
+ var fresh=await hxRead(cfg);
+ if(FILE!==file||!v27SameHeader(z,fresh)||!fresh.values[i]||!hxSameSnapshot(hxSnapshot(z.values[i],z.formulas[i]),hxSnapshot(fresh.values[i],fresh.formulas[i])))throw new Error("Le tableau a changé. Actualise avant de réessayer.");
+ if(check(fresh))return;
+ await v27Patch(fresh,i,indices.map(function(c,j){return {c:c,v:map[labels[j]]};}),file);
+ try{log("Saisie vérifiée : "+table+" · ligne "+(fresh.info.hr+1+i));}catch(e){}
+}
+async function actCardSave(){
+ var s=ACT271;if(saving||loading||!s||s.kind!=="card"||!actCurrent(s))return;
+ var from=$("act-card-from").value,amount,date;
+ try{if(!from)throw new Error("Choisis le compte qui a payé.");amount=actInputMoney("act-card-amount",false,false);date=actPaidDate("act-card-date");}catch(e){return actError(s,e);}
+ if(!confirm("Confirmer le paiement déjà effectué de "+actMoney(amount)+" vers "+s.card+" ?"))return;
+ var b=document.querySelector('[data-act="actCardSave"]');saving=true;if(b)b.disabled=true;
+ try{
+  var vue=await actFreshVue(),c=actFindAccount(vue,s.card),a=actFindAccount(vue,from);
+  if(!actCurrent(s)||!actCardReady(c)||JSON.stringify(actCardSnapshot(c))!==JSON.stringify(s.snapshot))throw new Error("Le relevé ou le reste à payer a changé. Actualise avant de réessayer.");
+  if(!a||a["Type"]==="Carte de crédit"||a["Groupe"]==="Cartes de crédit"||from===s.card)throw new Error("Compte de paiement invalide.");
+  if(amount>c["Reste à payer"]+0.000001)throw new Error("Ce paiement dépasse le reste du relevé. Pour un autre paiement, utilise la saisie habituelle de carte.");
+  if(date<=c["Date du relevé"])throw new Error("Le classeur compte uniquement les virements effectués après la date du relevé. Vérifie le relevé et la date avant de saisir ce paiement.");
+  await actAppend("tblVirements","Date",{"Date":date,"De (compte)":from,"Vers (compte)":s.card,"Montant":amount,"Note":s.token+" Paiement relevé"},["Date","De (compte)","Vers (compte)","Montant"],"Note",s.file);
+  await actDone(s,"Paiement de carte enregistré dans Excel.");
+ }catch(e){actError(s,e);}finally{saving=false;if(b)b.disabled=false;}
+}
+async function actReleve(key){
+ if(saving||loading)return toast("Actualisation en cours. Réessaie.");
+ var x=actAlert(key),c=x&&actCardFor(x.a,D);if(!c)return toast("Carte indisponible. Actualise.");
+ var s=actStart("statement",{card:c["Compte"]});actShowLoading(s,"Corriger le relevé");
+ try{
+  var z=await hxRead({t:"tblReleves"}),labels=["Compte","Date du relevé","Solde du relevé","Paiement minimum","Date limite de paiement","Date du prochain relevé (si connue)"],cc=v27Required(z.info,labels),m=[];
+  z.values.forEach(function(r,i){if(r[cc[0]]===s.card)m.push(i);});
+  if(!actCurrent(s))return;
+  if(m.length!==1)throw new Error("Un seul relevé par carte est nécessaire. Vérifie l’onglet Relevés.");
+  var i=m[0],r=z.values[i];if(cc.slice(1).some(function(j){return hxFormula(z.formulas[i][j]);}))throw new Error("Une cellule du relevé est calculée. Corrige-la directement dans Excel.");
+  s.z=z;s.i=i;s.cc=cc;
+  openModal(sheetHead("Corriger le relevé · "+s.card)+'<div class="card pad">'+actDateInput("act-rel-date","Date du relevé",v27Date(r[cc[1]]),todayIso())+actNumInput("act-rel-balance","Solde du relevé ($)",r[cc[2]])+actNumInput("act-rel-min","Paiement minimum ($, facultatif)",r[cc[3]])+actDateInput("act-rel-due","Date limite de paiement",v27Date(r[cc[4]]))+actDateInput("act-rel-next","Prochain relevé (facultatif)",v27Date(r[cc[5]]))+'<div class="sub" style="margin:10px 0">Recopie les chiffres et les dates exacts du relevé bancaire. Le solde courant de la carte ne remplace pas le solde du relevé.</div><button type="button" class="btn" data-act="actReleveSave">Enregistrer le relevé corrigé</button><div id="act-msg" class="sub"></div></div>');
+ }catch(e){if(actCurrent(s))openModal(sheetHead("Relevé")+'<div class="card pad msg w">'+esc(e.message)+'</div>');}
+}
+async function actSameRow(s,table){
+ var z=await hxRead({t:table});if(!actCurrent(s)||!v27SameHeader(s.z,z)||!z.values[s.i]||!hxSameSnapshot(hxSnapshot(s.z.values[s.i],s.z.formulas[s.i]),hxSnapshot(z.values[s.i],z.formulas[s.i])))throw new Error("La ligne Excel a changé. Relis-la avant de réessayer.");
+ return z;
+}
+async function actReleveSave(){
+ var s=ACT271;if(saving||loading||!s||s.kind!=="statement"||!s.z||!actCurrent(s))return;
+ var d=periodIso($("act-rel-date").value),l=periodIso($("act-rel-due").value),nraw=$("act-rel-next").value,n=nraw?periodIso(nraw):"",vals;
+ try{
+  if(!d||d>todayIso()||!l||l<d||(nraw&&(!n||n<=d)))throw new Error("Vérifie les dates : la date limite ne peut pas précéder le relevé.");
+  vals=[serial(d),actInputMoney("act-rel-balance",true,false),actInputMoney("act-rel-min",true,true),serial(l),n?serial(n):""];
+  if(!confirm("Enregistrer ces données du relevé bancaire dans Excel ?"))return;
+ }catch(e){return actError(s,e);}
+ var b=document.querySelector('[data-act="actReleveSave"]');saving=true;if(b)b.disabled=true;
+ try{
+  var z=await actSameRow(s,"tblReleves");if(z.values.filter(function(r){return r[s.cc[0]]===s.card;}).length!==1)throw new Error("Relevé absent ou en double.");
+  var changes=s.cc.slice(1).map(function(c,i){return {c:c,v:vals[i]};}).filter(function(x){return !hxSame(z.values[s.i][x.c],x.v);});
+  if(!changes.length)return toast("Aucune modification.");
+  await v27Patch(z,s.i,changes,s.file);await actDone(s,"Relevé corrigé dans Excel.");
+ }catch(e){actError(s,e);}finally{saving=false;if(b)b.disabled=false;}
+}
+async function actJustList(){
+ if(saving||loading)return toast("Actualisation en cours. Réessaie.");
+ var s=actStart("just-list");actShowLoading(s,"Justificatifs à compléter");
+ try{
+  var z=await hxRead({t:"tblDepenses"}),cc=v27Required(z.info,["Date de la dépense","Fournisseur","Description","Montant TTC","Justificatif"]);
+  if(!actCurrent(s))return;
+  s.z=z;s.cc=cc;
+  var rows=z.values.map(function(r,i){return {r:r,i:i};}).filter(function(x){return v27Date(x.r[cc[0]])&&x.r[cc[1]]&&v27Empty(x.r[cc[4]])&&!hxFormula(z.formulas[x.i][cc[4]]);});
+  openModal(sheetHead("Justificatifs à compléter")+'<div class="card pad"><div class="sub">Sélectionne une dépense pour renseigner son justificatif réel (nom, lien ou référence existante). Aucun montant ne change.</div>'+ (rows.length?rows.map(function(x){var r=x.r;return '<div class="kv"><span><b>'+esc(r[cc[1]])+'</b><br>'+esc(r[cc[2]])+'<br><span class="sub">'+esc(v27Date(r[cc[0]])+" · "+actMoney(r[cc[3]]))+'</span></span><button type="button" class="btn mini sec" data-act="actJustEdit" data-i="'+x.i+'">Compléter</button></div>';}).join(""):'<div class="sub">Aucune cellule de justificatif vide reconnue.</div>')+'</div>');
+ }catch(e){if(actCurrent(s))openModal(sheetHead("Justificatifs")+'<div class="card pad msg w">'+esc(e.message)+'</div>');}
+}
+async function actJustEdit(i){
+ var old=ACT271;if(saving||!old||old.kind!=="just-list"||!actCurrent(old)||!old.z.values[i])return;
+ var s=actStart("just",{z:old.z,cc:old.cc,i:i}),r=s.z.values[i],c=s.cc[4];
+ if(!v27Empty(r[c])||hxFormula(s.z.formulas[i][c]))return toast("Justificatif non modifiable.");
+ openModal(sheetHead("Justificatif · "+r[s.cc[1]])+'<div class="card pad"><div class="sub">'+esc(r[s.cc[2]])+'</div><label for="act-just">Référence, lien ou nom du justificatif réel</label><input id="act-just" type="text" placeholder="Référence du document"><div class="sub" style="margin:8px 0">Le fichier Excel conserve cette référence ; l’application ne téléverse pas le document.</div><button class="btn" data-act="actJustSave">Enregistrer</button><div class="sp"></div><button class="btn sec" data-act="actListBack">Retour à la liste</button><div id="act-msg" class="sub"></div></div>');
+}
+async function actJustSave(){
+ var s=ACT271;if(saving||loading||!s||s.kind!=="just"||!actCurrent(s))return;
+ var v=$("act-just").value.trim();if(!v||/^[=+@-]/.test(v))return actError(s,new Error("Indique une référence réelle, sans caractère de formule au début."));
+ var b=document.querySelector('[data-act="actJustSave"]');saving=true;if(b)b.disabled=true;
+ try{var z=await actSameRow(s,"tblDepenses"),c=s.cc[4];if(!v27Empty(z.values[s.i][c]))throw new Error("Justificatif déjà renseigné.");await v27Patch(z,s.i,[{c:c,v:v}],s.file);await actDone(s,"Justificatif renseigné dans Excel.");}
+ catch(e){actError(s,e);}finally{saving=false;if(b)b.disabled=false;}
+}
+async function actEncList(){
+ if(saving||loading)return toast("Actualisation en cours. Réessaie.");
+ var s=actStart("enc-list");actShowLoading(s,"Factures à vérifier");
+ try{
+  var rows=await tbody("Facturation"),g=rows&&rows[0];if(!g)throw new Error("Table Facturation indisponible.");
+  var cc=v27Required({headers:g},["N° facture","Source facturée","Solde à recevoir","Encaissement prévu","Statut"]);
+  if(!actCurrent(s))return;
+  s.rows=rows;s.cc=cc;
+  var l=rows.slice(1).map(function(r,i){return {r:r,i:i+1};}).filter(function(o){var r=o.r;return r[cc[0]]&&yrNumber(r[cc[2]])&&r[cc[2]]>0&&yrNumber(r[cc[3]])&&r[cc[3]]<todaySerial();});
+  openModal(sheetHead("Factures à vérifier")+'<div class="card pad"><div class="sub">Confirme uniquement une facture réellement encaissée. Le montant provient de Facturation et les réserves restent calculées dans Excel.</div>'+(l.length?l.map(function(o){var r=o.r;return '<div class="kv"><span><b>'+esc(r[cc[0]])+'</b><br><span class="sub">'+esc(fdate(r[cc[3]],true)+" · "+actMoney(r[cc[2]]))+'</span></span><button type="button" class="btn sec mini" data-act="actEncOpen" data-i="'+o.i+'">Encaissement</button></div>';}).join(""):'<div class="sub">Aucune facture en retard avec un solde positif dans Excel.</div>')+'</div>');
+ }catch(e){if(actCurrent(s))openModal(sheetHead("Factures")+'<div class="card pad msg w">'+esc(e.message)+'</div>');}
+}
+function actEncOpen(i){
+ var o=ACT271;if(!o||o.kind!=="enc-list"||!actCurrent(o)||!o.rows[i])return;var r=o.rows[i],c=o.cc;
+ if(!r[c[0]]||!r[c[1]]||!yrNumber(r[c[2]])||r[c[2]]<=0)return toast("Facture ou source non reconnue dans Excel.");
+ var s=actStart("enc",{ref:r[c[0]],source:r[c[1]],snapshot:c.map(function(j){return r[j];})});
+ openModal(sheetHead("Encaissement · "+s.ref)+'<div class="card pad"><div class="kv"><span>Source</span><b>'+esc(s.source)+'</b></div><div class="kv"><span>Solde à recevoir (Excel)</span><b>'+esc(actMoney(r[c[2]]))+'</b></div>'+actDateInput("act-enc-date","Date réelle d’encaissement",todayIso(),todayIso())+'<div class="sub" style="margin:10px 0">Confirme seulement si cette facture est encaissée selon le fonctionnement du classeur. Pour un paiement partiel ou un écart de montant, vérifie Excel.</div><button type="button" class="btn ok" data-act="actEncSave">J’ai reçu le paiement</button><div id="act-msg" class="sub"></div></div>');
+}
+async function actEncSave(){
+ var s=ACT271;if(saving||loading||!s||s.kind!=="enc"||!actCurrent(s))return;
+ var d;try{d=actPaidDate("act-enc-date");if(!confirm("Confirmer l’encaissement réel de "+s.ref+" ?"))return;}catch(e){return actError(s,e);}
+ var b=document.querySelector('[data-act="actEncSave"]');saving=true;if(b)b.disabled=true;
+ try{
+  var rows=await tbody("Facturation"),cc=v27Required({headers:rows[0]},["N° facture","Source facturée","Solde à recevoir","Encaissement prévu","Statut"]),m=rows.slice(1).filter(function(r){return r[cc[0]]===s.ref;});
+  if(!actCurrent(s)||m.length!==1||JSON.stringify(cc.map(function(j){return m[0][j];}))!==JSON.stringify(s.snapshot))throw new Error("La facture a changé. Actualise avant de réessayer.");
+  await actAppend("tblEncaissements","Date de réception",{"Date de réception":d,"Source":s.source,"Référence facture ou paie":s.ref},["Source","Référence facture ou paie"],null,s.file);
+  await actDone(s,"Encaissement enregistré dans Excel.");
+ }catch(e){actError(s,e);}finally{saving=false;if(b)b.disabled=false;}
+}
+function actRegular(key){
+ var x=actAlert(key);if(!x)return toast("Action modifiée. Actualise.");var a=x.a,k=actRegularKind(a);
+ switch(k){
+ case "available":return compo("disponible");
+ case "reconcile":
+  var names=(D.vue||[]).filter(function(v){return v["Compte"]&&alrText(a).endsWith(" : "+v["Compte"]);});
+  if(names.length===1)return ficheCompte(names[0]["Compte"]);return goHome("accounts");
+ case "just":return actJustList();
+ case "enc":return actEncList();
+ case "fiscal":return goHome("fiscal");
+ case "budget":return goHome("budget");
+ case "debts":return goHome("debts");
+ case "due":
+  return openModal(sheetHead("Prochaines échéances")+'<div class="card pad">'+evtHtml(30)+'<div class="sub" style="margin-top:8px">Les échéances de dette manuelles ont un bouton Payer dans les actions prioritaires. Pour les autres échéances, suis les règles du classeur ; n’ajoute pas une deuxième dépense si elle est déjà calculée.</div></div>');
+ case "excel":return openModal(sheetHead("Action à réaliser dans Excel")+'<div class="card pad">'+esc(actText(alrText(a)))+'<div class="sub" style="margin-top:8px">Cette opération doit être faite dans la feuille source indiquée. L’application ne crée pas une facture ni ne modifie une prestation sans validation de la structure Excel.</div></div>');
+ case "accounts":return goHome("accounts");
+ case "professional":return goTab("plus");
+ default:return goHome("overview");
+ }
+}
+
 document.addEventListener("input",function(ev){var t=ev.target;if(t&&(t.id==="period-start"||t.id==="period-end"))editPeriodInput(t.id,t.value);});
 document.addEventListener("change",function(ev){var t=ev.target;if(!t)return;
  if(t.id==="v27-fisc-year"){V27_VIEW.fiscalYear=t.value;if(D&&HOME==="fiscal"&&TAB==="accueil")rAccueil();}
@@ -1826,6 +2088,16 @@ case "virerDe":closeModal();FKEY="virement";FPRE={de:g("c")};goTab("ajouter");br
 case "alrMenu":alrMenu(g("key"));break;
 case "alrSet":alrSet(g("key"),g("mode"));break;
 case "alrList":alrList();break;
+case "actCardPay":actCardPay(g("key"));break;
+case "actCardSave":actCardSave();break;
+case "actReleve":actReleve(g("key"));break;
+case "actReleveSave":actReleveSave();break;
+case "actRegular":actRegular(g("key"));break;
+case "actJustEdit":actJustEdit(+g("i"));break;
+case "actJustSave":actJustSave();break;
+case "actEncOpen":actEncOpen(+g("i"));break;
+case "actEncSave":actEncSave();break;
+case "actListBack":actJustList();break;
 case "payDette":formPay(g("key"));break;
 case "confirmPay":confirmPay(g("key"));break;
 case "goto":var to=g("to");if(to==="comptes")goTab("comptes");else if(to==="professionnel"||to==="personnel")goTab("plus");else goTab("accueil");break;
@@ -1860,6 +2132,3 @@ else{loadMsal().then(initAuth).catch(function(e){say(e.message,"e");});}
 </script>
 </body>
 </html>
-
-
-
